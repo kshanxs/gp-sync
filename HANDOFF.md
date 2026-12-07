@@ -48,7 +48,8 @@ What cannot move, and why.
 |---|---|
 | `README.md` | What the project is and how to run it |
 | `CHANGELOG.md` | Every release; `## Unreleased` holds what is not released yet |
-| `backend/sync.py` | Sync engine and the HTTP server (routes in Handler.do_GET / post) |
+| `backend/sync.py` | The HTTP server and main() (routes in Handler.do_GET / post) |
+| `backend/*.py` | One module per area (uploader, reclaim, date_fixes, …); README's Development section lists them |
 | `web/src/` | The dashboard (Vite+, TypeScript) |
 
 ## Work log
