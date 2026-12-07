@@ -7,18 +7,19 @@ from helpers import FakeClient, post
 from test_accounts import SECOND
 
 import config
+import store
 import sync
 
 
 @pytest.fixture
 def two(media):
-    sync.q("DELETE FROM copies")
+    store.q("DELETE FROM copies")
     sync.save_account(SECOND)
     yield ["test@example.com", "two@example.com"]
     for a in ("test@example.com", "two@example.com"):
-        sync.meta_set(f"uploads_paused:{a}", "0")
+        store.meta_set(f"uploads_paused:{a}", "0")
     config.PAUSE_FILE.unlink(missing_ok=True)
-    sync.q("DELETE FROM copies")
+    store.q("DELETE FROM copies")
 
 
 def test_pause_lets_the_file_under_way_finish(media):
@@ -34,8 +35,8 @@ def test_pause_lets_the_file_under_way_finish(media):
 
     sync.upload_all(PauseMidFile({p.rsplit("/", 1)[-1]: "uploading" for p, *_ in todo}), todo)
     assert len(started) == 1  # nothing new started after the pause
-    assert sync.q("SELECT path FROM files WHERE status='uploaded'") == [(todo[0][0],)]  # it finished
-    assert sync.state["done"] == 1
+    assert store.q("SELECT path FROM files WHERE status='uploaded'") == [(todo[0][0],)]  # it finished
+    assert store.state["done"] == 1
 
 
 def test_pause_one_account_then_all(two):
@@ -44,7 +45,7 @@ def test_pause_one_account_then_all(two):
     assert sync.uploads_paused(a) and not sync.uploads_paused(b) and not config.PAUSE_FILE.exists()
     assert sync.paused_upload_accounts() == [a]
     sync.set_uploads_paused(b, True)  # every account paused: the same as Pause all
-    assert config.PAUSE_FILE.exists() and sync.meta_get(f"uploads_paused:{a}") == "0"
+    assert config.PAUSE_FILE.exists() and store.meta_get(f"uploads_paused:{a}") == "0"
     sync.set_uploads_paused(a, False)  # resume one while all are paused: the other stays paused
     assert not config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [b]
     sync.pause_uploads(False)  # Resume all
@@ -57,9 +58,9 @@ def test_paused_account_waits_while_the_other_uploads(two, monkeypatch):
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"})
     monkeypatch.setattr(sync, "_reclaim_client", lambda account: client)
     sync.run_round()
-    assert "two@example.com" not in sync.state["lanes"]
-    assert sync.state["lanes"]["test@example.com"]["phase"] == "done"
-    assert sync.q("SELECT COUNT(*) FROM copies")[0][0] == 0  # nothing sent to the paused account
+    assert "two@example.com" not in store.state["lanes"]
+    assert store.state["lanes"]["test@example.com"]["phase"] == "done"
+    assert store.q("SELECT COUNT(*) FROM copies")[0][0] == 0  # nothing sent to the paused account
 
 
 def test_pause_api_per_account_and_all(two, server):
@@ -88,12 +89,12 @@ def test_pause_one_job_in_every_account(two, server):
     for job, key in (("freed", "reclaim_paused"), ("fixed", "dates_paused"), ("snapchat", "snap_paused")):
         code, body = post(server + "/api/jobs/pause", json.dumps({"job": job, "paused": True}).encode())
         assert code == 200 and json.loads(body)["jobs_paused"][job]
-        assert sync.meta_get(f"{key}:{a}") == sync.meta_get(f"{key}:{b}") == "1"
+        assert store.meta_get(f"{key}:{a}") == store.meta_get(f"{key}:{b}") == "1"
         post(server + "/api/jobs/pause", json.dumps({"job": job, "paused": False}).encode())
         assert not sync.jobs_paused()[job]
     post(server + "/api/jobs/pause", json.dumps({"job": "uploads", "paused": True}).encode())
     assert config.PAUSE_FILE.exists() and json.loads(sync.status_body())["jobs_paused"]["uploads"]
     post(server + "/api/jobs/pause", json.dumps({"job": "copied", "paused": True}).encode())
-    assert sync.meta_get("copy_paused") == "1"
+    assert store.meta_get("copy_paused") == "1"
     sync.pause_job("copied", False)
     assert post(server + "/api/jobs/pause", json.dumps({"job": "nope"}).encode())[0] == 400

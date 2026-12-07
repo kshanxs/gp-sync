@@ -12,6 +12,7 @@ from helpers import FAKE_AUTH, post
 
 import config
 import media
+import store
 import sync
 
 OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
@@ -53,7 +54,7 @@ def test_last_piece_cannot_switch_to_another_file_type(uploads):
 
 def test_upload_is_kept_when_the_known_copy_was_deleted(server, uploads):
     gone = config.MEDIA / "Photos" / "deleted.jpg"
-    sync.q(
+    store.q(
         "INSERT INTO files (path,size,mtime,status,attempts,updated,sha1) VALUES (?,?,?,'uploaded',0,0,?)",
         (str(gone), 4, 0, hashlib.sha1(b"same").hexdigest()),
     )
@@ -75,9 +76,9 @@ def test_new_login_replaces_one_saved_under_another_file_name(media):
 
 def test_removed_account_has_no_login_warning(media):
     sync.save_account(OTHER_AUTH)
-    sync.state["login_failed"].add("family@example.com")
+    store.state["login_failed"].add("family@example.com")
     assert sync.remove_account("family@example.com")
-    assert "family@example.com" not in sync.state["login_failed"]
+    assert "family@example.com" not in store.state["login_failed"]
 
 
 # --- searches treat % and _ literally
@@ -85,7 +86,7 @@ def test_removed_account_has_no_login_warning(media):
 
 def test_file_search_and_folder_filter_are_literal(media):
     for name in ("Photos/My_Trip/a.jpg", "Photos/MyXTrip/b.jpg", "Photos/100%/c.jpg", "Photos/1000/d.jpg"):
-        sync.q(
+        store.q(
             "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,1,1,'uploaded',1)",
             (str(config.MEDIA / name),),
         )
@@ -94,8 +95,8 @@ def test_file_search_and_folder_filter_are_literal(media):
 
 
 def test_bad_paging_time_is_ignored(server):
-    sync.sq("DELETE FROM events")
-    sync.log("Something happened", "info")
+    store.sq("DELETE FROM events")
+    store.log("Something happened", "info")
     with urllib.request.urlopen(f"{server}/api/activity?before=soon") as r:
         assert r.status == 200 and json.load(r)["items"][0]["text"] == "Something happened"
     with urllib.request.urlopen(f"{server}/api/logs?before=soon") as r:

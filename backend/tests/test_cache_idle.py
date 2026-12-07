@@ -10,6 +10,7 @@ from helpers import post
 
 import cache
 import config
+import store
 import sync
 
 
@@ -40,9 +41,9 @@ def test_memory_cache_and_generation():
 
 def test_database_writes_make_cached_answers_stale(media):
     gen = cache.generation()
-    sync.q("SELECT COUNT(*) FROM files")
+    store.q("SELECT COUNT(*) FROM files")
     assert cache.generation() == gen  # reads keep the cache
-    sync.q("UPDATE files SET attempts=0 WHERE 0")
+    store.q("UPDATE files SET attempts=0 WHERE 0")
     assert cache.generation() > gen
 
 
@@ -73,10 +74,10 @@ def test_answers_follow_the_user_at_once_and_background_work_soon(server, media,
     cache.clear()
     sync.scan()
     add = "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)"
-    sync.q(add, ("/x/a.jpg", 1, 1, "uploaded", 1))
+    store.q(add, ("/x/a.jpg", 1, 1, "uploaded", 1))
     total = lambda: json.loads(get(server, "/api/files")[2])["total"]  # noqa: E731
     first = total()
-    sync.q(add, ("/x/b.jpg", 1, 1, "uploaded", 2))  # background work
+    store.q(add, ("/x/b.jpg", 1, 1, "uploaded", 2))  # background work
     assert total() == first  # reused for a few seconds
     later = clock.time() + 6
     monkeypatch.setattr(cache.time, "time", lambda: later)
@@ -86,7 +87,7 @@ def test_answers_follow_the_user_at_once_and_background_work_soon(server, media,
             break
         clock.sleep(0.02)
     assert total() == first + 1
-    sync.q(add, ("/x/c.jpg", 1, 1, "uploaded", 3))
+    store.q(add, ("/x/c.jpg", 1, 1, "uploaded", 3))
     post(server + "/api/settings", b"{}")  # the user changed something
     assert total() == first + 2
 
@@ -103,7 +104,7 @@ def test_health_reports_the_cache(server, media):
 def test_status_body_is_shared_and_refreshes_on_change(media):
     a = sync.status_body()
     assert sync.status_body() is a  # same answer within a second
-    sync.notify_change()
+    store.notify_change()
     assert sync.status_body() is not a
 
 
@@ -113,11 +114,11 @@ def test_status_body_is_shared_and_refreshes_on_change(media):
 def test_scan_while_paused_counts_and_records_time(media):
     config.PAUSE_FILE.touch()
     try:
-        sync.state["last_scan"] = 0
+        store.state["last_scan"] = 0
         sync.run_round()
-        assert sync.state["phase"] == "paused"
-        assert sync.state["last_scan"] > 0
-        assert sync.state["library"]["files"] == 3
+        assert store.state["phase"] == "paused"
+        assert store.state["last_scan"] > 0
+        assert store.state["library"]["files"] == 3
     finally:
         config.PAUSE_FILE.unlink(missing_ok=True)
 
@@ -125,9 +126,9 @@ def test_scan_while_paused_counts_and_records_time(media):
 def test_scan_without_account_is_setup(media):
     for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
-    sync.state["last_scan"] = 0
+    store.state["last_scan"] = 0
     sync.run_round()
-    assert sync.state["phase"] == "setup" and sync.state["last_scan"] > 0
+    assert store.state["phase"] == "setup" and store.state["last_scan"] > 0
 
 
 # --- lighter when nobody is watching
@@ -136,12 +137,12 @@ def test_scan_without_account_is_setup(media):
 def test_sampling_slows_down_when_unwatched(monkeypatch):
     monkeypatch.setitem(sync.viewers, "streams", 0)
     monkeypatch.setitem(sync.viewers, "last_request", 0.0)
-    monkeypatch.setitem(sync.state, "phase", "idle")
+    monkeypatch.setitem(store.state, "phase", "idle")
     assert not sync.watched() and sync.sample_step() == sync.IDLE_STEP
     sync.saw_viewer()
     assert sync.watched() and sync.sample_step() == 1
     monkeypatch.setitem(sync.viewers, "last_request", 0.0)
-    monkeypatch.setitem(sync.state, "phase", "uploading")
+    monkeypatch.setitem(store.state, "phase", "uploading")
     assert sync.sample_step() == 1
 
 
@@ -163,12 +164,12 @@ def test_thumbnails_are_made_ahead_of_time(media, monkeypatch):
     Image.new("RGB", (800, 600), (10, 120, 200)).save(media / "Photos" / "pic.jpg")
     path = str(media / "Photos" / "pic.jpg")
     st = (media / "Photos" / "pic.jpg").stat()
-    sync.q(
+    store.q(
         "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)",
         (path, st.st_size, st.st_mtime, "uploaded", 1),
     )
     sync._thumbs_checked.clear()
-    monkeypatch.setitem(sync.state, "phase", "idle")
+    monkeypatch.setitem(store.state, "phase", "idle")
     assert sync.thumb_some() == 1
     assert sync.media.thumb_path(config.THUMBS, path, st.st_mtime).exists()
     assert sync.thumb_some() == 0  # nothing left

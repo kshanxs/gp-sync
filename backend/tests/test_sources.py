@@ -16,6 +16,7 @@ from test_dates import dates as dates  # the fixture
 
 import config
 import provenance
+import store
 import sync
 
 SNAP = b"Snapchat/14.13.0.53 (iPhone17,3; iOS 26.5; gzip)"
@@ -196,7 +197,7 @@ def test_version_steps_cross_majors():
 
 @pytest.fixture
 def src(dates):
-    sync.sq("DELETE FROM provenance")
+    store.sq("DELETE FROM provenance")
     sync.sources_state.update(error="", needs_library=False)
     return dates
 
@@ -206,7 +207,7 @@ def _uploaded(name, data, mtime=1_790_000_000, client=None):
     sync.scan()
     client = client or GpmcLike()
     upload(client, p)
-    sync.state["phase"] = "idle"  # the upload is over; labels are made while idle
+    store.state["phase"] = "idle"  # the upload is over; labels are made while idle
     return p, client
 
 
@@ -216,7 +217,7 @@ def test_labels_files_while_idle_and_keeps_decisions(src):
         1_790_000_000)  # fmt: skip
     sync.scan()
     sync.dates_some()
-    rows = dict(sync.sq("SELECT path, source FROM provenance"))
+    rows = dict(store.sq("SELECT path, source FROM provenance"))
     assert rows == {str(config.MEDIA / "Photos/snap.jpg"): "snapchat", str(config.MEDIA / "Photos/cam.jpg"): "camera"}
     # Only one camera photo on 26.5: the snap is placed on that day (and before it reached the server).
     est = sync.estimated_date(str(config.MEDIA / "Photos/snap.jpg"))
@@ -227,7 +228,7 @@ def test_labels_files_while_idle_and_keeps_decisions(src):
     put("Photos/snap.jpg", exif_jpeg((1, 2, 3), comment=snap_comment()), 1_790_000_100)  # changed
     sync.scan()
     sync.dates_some()
-    assert sync.sq(
+    assert store.sq(
         "SELECT source, decision FROM provenance WHERE path=?", (str(config.MEDIA / "Photos/snap.jpg"),)
     ) == [("snapchat", "instagram")]
     with pytest.raises(ValueError):
@@ -302,7 +303,7 @@ def test_own_caption_is_never_replaced(src):
     sync.update_settings({"sources": {"asked": True}})
     sync.sources_step(lambda a: client)
     assert not [c for c in client.api.calls if c[0] == "caption"]
-    assert sync.sq("SELECT captioned FROM provenance") == [("-",)]
+    assert store.sq("SELECT captioned FROM provenance") == [("-",)]
 
 
 def test_app_album_replaces_the_date_unknown_album(src):
@@ -325,7 +326,7 @@ def test_accepting_estimates_queues_fix_dates(src):
         "accepted": 1,
         "queued": 1,
     }
-    manual = sync.sq("SELECT manual FROM media_dates WHERE path=?", (str(snap),))[0][0]
+    manual = store.sq("SELECT manual FROM media_dates WHERE path=?", (str(snap),))[0][0]
     assert manual == sync.estimated_date(str(snap))
 
 
@@ -390,9 +391,9 @@ def test_one_missing_item_doesnt_block_the_album(src):
     class Client:
         api = PickyApi({"K0", "K1", "K2", "K4", "NEW3"})
 
-    sync.q("DELETE FROM albums")
+    store.q("DELETE FROM albums")
     sync._album_refused.clear()
-    sync.meta_set(f"library_refreshed:{ACC}", "0")  # no library list read yet
+    store.meta_set(f"library_refreshed:{ACC}", "0")  # no library list read yet
     items = [(f"/media/p{i}.jpg", f"K{i}") for i in range(5)]
     added, left_out, ok = sync.album_add(Client(), ACC, "Snapchat", items)
     assert ok and sorted(added) == ["/media/p0.jpg", "/media/p1.jpg", "/media/p2.jpg", "/media/p4.jpg"]
@@ -405,7 +406,7 @@ def test_one_missing_item_doesnt_block_the_album(src):
     sync._album_refused.clear()
     data = b"replaced photo"
     sha = hashlib.sha1(data).hexdigest()
-    sync.q("INSERT OR REPLACE INTO files (path, status, account, sha1, media_key, updated) VALUES (?,?,?,?,?,?)",
+    store.q("INSERT OR REPLACE INTO files (path, status, account, sha1, media_key, updated) VALUES (?,?,?,?,?,?)",
            ("/media/p3.jpg", "uploaded", ACC, sha, "K3", 1))  # fmt: skip
     db = sync._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
@@ -413,7 +414,7 @@ def test_one_missing_item_doesnt_block_the_album(src):
     item.media_key = "NEW3"
     with Storage(db) as st:
         st.update([item])
-    sync.meta_set(f"library_refreshed:{ACC}", "100")
+    store.meta_set(f"library_refreshed:{ACC}", "100")
     added, left_out, ok = sync.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")])
     assert added == ["/media/p3.jpg"] and "NEW3" in Client.api.albums["ALB"][1]
-    assert sync.q("SELECT media_key FROM files WHERE path='/media/p3.jpg'") == [("NEW3",)]
+    assert store.q("SELECT media_key FROM files WHERE path='/media/p3.jpg'") == [("NEW3",)]

@@ -6,6 +6,7 @@ import pytest
 from helpers import FakeClient
 
 import config
+import store
 import sync
 
 SECOND = "androidId=abc&app=com.google.android.apps.photos&Email=two%40example.com&lang=en_US&Token=y"
@@ -17,10 +18,10 @@ def auth_for(n):
 
 @pytest.fixture
 def two(media):
-    sync.q("DELETE FROM copies")
+    store.q("DELETE FROM copies")
     sync.save_account(SECOND)
     yield ["test@example.com", "two@example.com"]
-    sync.q("DELETE FROM copies")
+    store.q("DELETE FROM copies")
 
 
 def test_folder_to_several_accounts(two):
@@ -42,11 +43,11 @@ def test_copies_are_recorded_per_account(two):
     sync.upload_all(ok, [t for t in todo if t[3] == "test@example.com"], "test@example.com")
     sync.upload_all(ok, [t for t in todo if t[3] == "two@example.com"], "two@example.com")
     assert (
-        sync.q("SELECT COUNT(*) FROM copies WHERE account='two@example.com' AND status IN ('uploaded','exists')")[0][0]
+        store.q("SELECT COUNT(*) FROM copies WHERE account='two@example.com' AND status IN ('uploaded','exists')")[0][0]
         == 2
     )
     assert sync.scan() == []  # everything is in both accounts
-    f = sync.state["folders"]["Photos"]
+    f = store.state["folders"]["Photos"]
     assert f["accounts"] == two and f["copies"]["two@example.com"] == 2
     s = json.loads(sync.status_body())
     assert s["copies"]["two@example.com"]["done"] == 2 and s["max_accounts"] == 5
@@ -62,14 +63,14 @@ def test_failed_copy_is_retried_alone(two):
 
 
 def test_old_single_account_settings_still_work(two):
-    sync.meta_set("settings", json.dumps({**sync.get_settings(), "folders": {"Photos": "two@example.com"}}))
+    store.meta_set("settings", json.dumps({**sync.get_settings(), "folders": {"Photos": "two@example.com"}}))
     assert sync.folder_targets()["Photos"] == ["two@example.com"]
 
 
 def test_at_most_five_accounts(media):
     for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
-    sync.meta_set("account_order", "[]")
+    store.meta_set("account_order", "[]")
     for n in range(5):
         assert sync.save_account(auth_for(n))
     with pytest.raises(ValueError, match="Up to 5"):
@@ -92,7 +93,7 @@ def test_accounts_upload_side_by_side(two, monkeypatch):
         def _upload_file(self, file_path, *a, **k):
             if file_path.name == "a.jpg":
                 together.wait()  # both accounts are sending a.jpg at this moment
-                seen.setdefault("uploading", len(sync.state["uploading"]))
+                seen.setdefault("uploading", len(store.state["uploading"]))
                 seen.setdefault("lanes", sync.uploading_lanes())
                 together.wait()
             return super()._upload_file(file_path, *a, **k)
@@ -100,14 +101,14 @@ def test_accounts_upload_side_by_side(two, monkeypatch):
     client = Both({"a.jpg": "uploading", "b.HEIC": "uploading"})
     monkeypatch.setattr(sync, "_reclaim_client", lambda account: client)
     sync.scan()
-    assert sync.state["copies_pending_by"] == {"two@example.com": 2}
+    assert store.state["copies_pending_by"] == {"two@example.com": 2}
     sync.run_round()
     assert seen == {"uploading": 2, "lanes": 2}  # the speed limit is shared by the two
-    lanes = sync.state["lanes"]
+    lanes = store.state["lanes"]
     assert lanes["test@example.com"] == {"phase": "done", "done": 2, "total": 2, "copies": 0, "copies_done": 0}
     assert lanes["two@example.com"] == {"phase": "done", "done": 2, "total": 2, "copies": 2, "copies_done": 2}
-    assert sync.state["done"] == sync.state["total"] == 4 and sync.state["uploading"] == {}
-    assert sync.state["copies_pending"] == 0 and sync.state["folders"]["Photos"]["copies"]["two@example.com"] == 2
+    assert store.state["done"] == store.state["total"] == 4 and store.state["uploading"] == {}
+    assert store.state["copies_pending"] == 0 and store.state["folders"]["Photos"]["copies"]["two@example.com"] == 2
     s = json.loads(sync.status_body())
     assert s["lanes"]["two@example.com"]["copies_done"] == 2 and s["copies_pending"] == 0
     assert s["copies_pending_by"] == {}
@@ -124,9 +125,9 @@ def test_one_account_trouble_does_not_stop_another(two, monkeypatch):
 
     monkeypatch.setattr(sync, "_reclaim_client", client)
     sync.run_round()
-    assert sync.state["lanes"]["test@example.com"]["phase"] == "done"
-    assert sync.state["lanes"]["two@example.com"]["phase"] == "stopped"
-    assert sync.q("SELECT COUNT(*) FROM files WHERE status='uploaded'")[0][0] == 2
+    assert store.state["lanes"]["test@example.com"]["phase"] == "done"
+    assert store.state["lanes"]["two@example.com"]["phase"] == "stopped"
+    assert store.q("SELECT COUNT(*) FROM files WHERE status='uploaded'")[0][0] == 2
 
 
 def test_shared_speed_limit_follows_the_accounts(monkeypatch):
@@ -150,15 +151,15 @@ def test_failed_copy_stays_pending(two, monkeypatch):
         sync, "_reclaim_client", lambda account: FakeClient({"a.jpg": "uploading", "b.HEIC": KeyError("bad")})
     )
     sync.run_round()
-    assert sync.state["copies_pending"] == 1
-    assert sync.state["copies_pending_by"] == {"two@example.com": 1}
+    assert store.state["copies_pending"] == 1
+    assert store.state["copies_pending_by"] == {"two@example.com": 1}
 
 
 def test_folder_report_skips_snap_holds_for_extra_accounts(two):
     sync.update_settings({"folders": {"Photos": two}})
     sync.scan()
-    name = sync.state["index"][0][0]
-    sync.state["skip_copy"].add((name, "two@example.com"))
+    name = store.state["index"][0][0]
+    store.state["skip_copy"].add((name, "two@example.com"))
     photos = {c["name"]: c for c in sync.folder_report("", "folders", 30)["children"]}["Photos"]
     extra = next(a for a in photos["accounts"] if not a["main"])
     main = next(a for a in photos["accounts"] if a["main"])
@@ -206,7 +207,7 @@ def test_a_copy_that_gave_up_counts_as_failed_not_waiting(two):
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 4])
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": KeyError("bad")}), [t for t in todo if len(t) == 5])
-    sync.q("UPDATE copies SET attempts=? WHERE account='two@example.com' AND status='failed'", (config.MAX_ATTEMPTS,))
+    store.q("UPDATE copies SET attempts=? WHERE account='two@example.com' AND status='failed'", (config.MAX_ATTEMPTS,))
     sync.scan()
     extra = next(a for a in sync.folder_report("", "folders", 30)["total"]["accounts"] if not a["main"])
     assert (extra["files"], extra["done"], extra["failed"], extra["waiting"]) == (1, 1, 1, 0)

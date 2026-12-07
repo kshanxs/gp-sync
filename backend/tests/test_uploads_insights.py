@@ -12,6 +12,7 @@ import pytest
 from helpers import FakeClient, post
 
 import config
+import store
 import sync
 
 
@@ -51,7 +52,7 @@ def test_upload_found_by_fingerprint_anywhere(server, uploads):
     import hashlib
 
     (config.MEDIA / "Photos/old.jpg").write_bytes(b"same")  # still on this server
-    sync.q(
+    store.q(
         "INSERT INTO files (path,size,mtime,status,attempts,updated,sha1) VALUES (?,?,?,?,0,0,?)",
         (str(config.MEDIA / "Photos/old.jpg"), 4, 0, "uploaded", hashlib.sha1(b"same").hexdigest()),
     )
@@ -98,17 +99,17 @@ def test_share_without_service_worker_opens_upload_page(server):
 
 
 def test_upload_times_are_recorded(media, clean_stats):
-    sync.sq("DELETE FROM uploads")
+    store.sq("DELETE FROM uploads")
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
-    rows = dict(sync.sq("SELECT name, result FROM uploads"))
+    rows = dict(store.sq("SELECT name, result FROM uploads"))
     assert rows == {"Photos/trip/a.jpg": "uploaded", "Photos/b.HEIC": "exists", "Videos/c.mp4": "failed"}
     t = sync.totals()
     assert "photo_ms" in t and "video_ms" in t
 
 
 def test_insights(media, clean_stats):
-    sync.sq("DELETE FROM uploads")
+    store.sq("DELETE FROM uploads")
     sync.scan()
     sync.save_upload("Photos/x.jpg", "photo", 4_000_000, 2000, "uploaded", "a")
     sync.save_upload("Photos/y.jpg", "photo", 2_000_000, 1000, "uploaded", "a")
@@ -126,22 +127,22 @@ def test_insights(media, clean_stats):
 
 def test_new_statistics_columns_are_added_to_old_databases(tmp_path):
     conn = sqlite3.connect(tmp_path / "old.db")
-    old = sync.HOURLY_SCHEMA  # 1.6 schema had no *_ms columns
+    old = store.HOURLY_SCHEMA  # 1.6 schema had no *_ms columns
     conn.execute(old)
     conn.execute("INSERT INTO hourly (hour, photos) VALUES (1, 5)")
     conn.commit()
-    sync._create_stats_tables(conn)
+    store._create_stats_tables(conn)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(hourly)")}
     assert {"photo_ms", "video_ms"} <= cols
     assert conn.execute("SELECT photos, photo_ms FROM hourly").fetchall() == [(5, 0)]
-    sync._create_stats_tables(conn)  # running again changes nothing
+    store._create_stats_tables(conn)  # running again changes nothing
 
 
 # --- metrics and app log
 
 
 def test_metrics_history():
-    sync.sq("DELETE FROM samples")
+    store.sq("DELETE FROM samples")
     now = int(time.time() // 60)
     for m in range(10):
         sync.save_minute(now - m, 1000.0 * m, 50.0, 5.0, 10_000_000, 30.0)
@@ -151,7 +152,7 @@ def test_metrics_history():
 
 
 def test_app_log_is_saved(server):
-    sync.sq("DELETE FROM logs")
+    store.sq("DELETE FROM logs")
     import io
 
     tee = sync.LogTee(io.StringIO(), "error")
@@ -168,7 +169,7 @@ def test_library_warnings_are_one_line_each():
     import io
     import logging
 
-    sync.sq("DELETE FROM logs")
+    store.sq("DELETE FROM logs")
     tee = sync.LogTee(io.StringIO(), "error")
     handler = logging.StreamHandler(tee)
     handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
@@ -231,16 +232,16 @@ def test_manifest_can_receive_shared_photos(server):
 
 
 def test_old_activity_is_relabelled():
-    sync.sq("DELETE FROM events")
+    store.sq("DELETE FROM events")
     for text, kind in (
         ("Fixed the date of a.jpg: 2026-10-28 15:49 UTC", "uploaded"),
         ("Freed 3 MB of Google storage: b.jpg", "uploaded"),
         ("Uploaded c.jpg (1 MB in 2s)", "uploaded"),
         ("Deleted b.jpg in Google Photos to upload it again for free", "info"),
     ):
-        sync.save_event(time.time(), kind, text)
+        store.save_event(time.time(), kind, text)
     sync.init_events()
-    assert [k for (k,) in sync.sq("SELECT kind FROM events ORDER BY rowid")] == [
+    assert [k for (k,) in store.sq("SELECT kind FROM events ORDER BY rowid")] == [
         "fixed",
         "freed",
         "uploaded",
@@ -250,7 +251,7 @@ def test_old_activity_is_relabelled():
 
 def test_diagnostics_have_no_logins(server, media):
     sync.save_account("androidId=1&app=com.google.android.apps.photos&Email=d%40example.com&Token=SECRET-TOKEN")
-    sync.log("Something to look at", "error")
+    store.log("Something to look at", "error")
     with urllib.request.urlopen(server + "/api/diagnostics?hours=2") as r:
         assert "attachment" in r.headers["Content-Disposition"]
         text = r.read().decode()

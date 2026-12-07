@@ -12,6 +12,7 @@ import pytest
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
+import store
 import sync
 
 OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
@@ -31,7 +32,7 @@ def test_default_folders_are_photos_and_videos(media):
     assert fmap["Photos"] == fmap["Videos"] == "test@example.com"
     assert fmap["Downloads"] == ""
     assert "movie.mp4" not in names(sync.scan())
-    assert sync.state["folders"]["Downloads"]["files"] == 1  # counted, not backed up
+    assert store.state["folders"]["Downloads"]["files"] == 1  # counted, not backed up
 
 
 def test_choose_folders(media):
@@ -74,10 +75,10 @@ def test_legacy_login_becomes_first_account(media):
     for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
     config.LEGACY_AUTH_FILE.write_text(FAKE_AUTH)
-    sync.q("INSERT OR REPLACE INTO files (path,size,mtime,status) VALUES ('/x/old.jpg',1,1,'uploaded')")
+    store.q("INSERT OR REPLACE INTO files (path,size,mtime,status) VALUES ('/x/old.jpg',1,1,'uploaded')")
     sync.migrate_accounts()
     assert [a for a, _ in sync.accounts()] == ["test@example.com"]
-    assert sync.q("SELECT account FROM files WHERE path='/x/old.jpg'") == [("test@example.com",)]
+    assert store.q("SELECT account FROM files WHERE path='/x/old.jpg'") == [("test@example.com",)]
     config.LEGACY_AUTH_FILE.unlink()
 
 
@@ -134,7 +135,7 @@ def test_upload_stops_outside_window(media, monkeypatch):
     sync.update_settings({"schedule": {"enabled": True, "start": 1, "end": 2}})
     monkeypatch.setattr(sync, "upload_allowed", lambda st=None, now=None: False)
     sync.upload_all(FakeClient({}), sync.scan(), "test@example.com")
-    assert sync.q("SELECT COUNT(*) FROM files")[0][0] == 0
+    assert store.q("SELECT COUNT(*) FROM files")[0][0] == 0
 
 
 def test_speed_limit_sleeps(monkeypatch):
@@ -351,7 +352,7 @@ def test_alert_events(media, monkeypatch):
     assert sent[-1] == "GP Sync: backup done"
     sync.update_settings({"notify": {"on_round": False}})
     sent.clear()
-    sync.q("DELETE FROM files")
+    store.q("DELETE FROM files")
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), sync.scan())
     assert sent == []
 
@@ -367,13 +368,13 @@ def test_login_rejected_alert_once(media, monkeypatch):
         err = requests.HTTPError(response=resp)
         sync.upload_all(FakeClient({"a.jpg": err, "b.HEIC": err, "c.mp4": err}), sync.scan()[:1])
     assert sent == ["GP Sync: login rejected"]
-    assert "rejected the login" in sync.state["error"]  # Uptime Kuma watches for this text
+    assert "rejected the login" in store.state["error"]  # Uptime Kuma watches for this text
 
 
 def test_weekly_summary_schedule(media, monkeypatch, clean_stats):
     sent = []
     monkeypatch.setattr(sync.notify, "send", lambda cfg, title, message, tags="", on_done=None: sent.append(message))
-    sync.q("DELETE FROM meta WHERE k='weekly_sent'")
+    store.q("DELETE FROM meta WHERE k='weekly_sent'")
     sync.update_settings({"tz_offset_min": 330, "notify": {"ntfy_url": "https://ntfy.sh/x"}})
     monday_0830 = time_at("2026-11-02 08:30") - 330 * 60  # 08:30 in India
     monkeypatch.setattr(sync.time, "time", lambda: monday_0830)
@@ -415,14 +416,14 @@ def test_duplicate_finder(media):
 def test_hasher_fingerprints_old_uploads(media):
     path = str(config.MEDIA / "Photos" / "trip" / "a.jpg")
     st = Path(path).stat()
-    sync.q(
+    store.q(
         "INSERT INTO files (path,size,mtime,status,account) VALUES (?,?,?,'uploaded','test@example.com')",
         (path, st.st_size, st.st_mtime),
     )
-    sync.state["phase"] = "idle"
+    store.state["phase"] = "idle"
     assert sync.hash_some() == 1
     assert (
-        sync.q("SELECT sha1 FROM files WHERE path=?", (path,))[0][0]
+        store.q("SELECT sha1 FROM files WHERE path=?", (path,))[0][0]
         == __import__("hashlib").sha1(b"x" * 100).hexdigest()
     )
     assert sync.hash_some() == 0
@@ -445,9 +446,9 @@ def test_installable_app(server):
 
 
 def test_activity_is_saved_and_filtered(media):
-    sync.sq("DELETE FROM events")
+    store.sq("DELETE FROM events")
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), sync.scan())
-    sync.log("Settings saved", "info")
+    store.log("Settings saved", "info")
     everything = sync.activity()["items"]
     assert [e["kind"] for e in everything][:1] == ["info"]  # newest first
     assert [e["name"] for e in sync.activity("uploaded")["items"]] == ["Photos/trip/a.jpg"]
@@ -459,16 +460,16 @@ def test_activity_is_saved_and_filtered(media):
 
 
 def test_activity_api(server, media):
-    sync.sq("DELETE FROM events")
-    sync.log("Uploaded Photos/x.jpg", "uploaded", "Photos/x.jpg")
+    store.sq("DELETE FROM events")
+    store.log("Uploaded Photos/x.jpg", "uploaded", "Photos/x.jpg")
     with urllib.request.urlopen(server + "/api/activity?kind=uploaded&limit=5") as r:
         assert json.load(r)["items"][0]["name"] == "Photos/x.jpg"
 
 
 def test_old_activity_is_pruned():
-    sync.sq("DELETE FROM events")
-    sync.save_event(sync.time.time() - (sync.EVENT_DAYS + 1) * 86400, "info", "ancient")
-    sync.save_event(sync.time.time(), "info", "fresh")
+    store.sq("DELETE FROM events")
+    store.save_event(sync.time.time() - (sync.EVENT_DAYS + 1) * 86400, "info", "ancient")
+    store.save_event(sync.time.time(), "info", "fresh")
     sync.init_events()
     assert [e["text"] for e in sync.activity()["items"]] == ["fresh"]
 
@@ -501,7 +502,7 @@ def test_folder_report_counts_any_folder(media):
     (media / "Photos" / "trip" / "day2").mkdir(exist_ok=True)
     (media / "Photos" / "trip" / "day2" / "d.mov").write_bytes(b"v" * 50)
     sync.scan()
-    sync.state["last_scan"] = time.time()
+    store.state["last_scan"] = time.time()
     top = sync.folder_report("", "folders", 7)
     names = {c["name"]: c for c in top["children"]}
     assert names["Photos"]["photos"] == 2 and names["Photos"]["videos"] == 1 and names["Photos"]["has_sub"]
@@ -550,9 +551,9 @@ def test_folder_report_dates_files_by_arrival(media):
 
 def test_daily_tracking_filters_by_timezone_and_status(media, monkeypatch):
     now = 1_700_000_000
-    monkeypatch.setitem(sync.state, "last_scan", now)
+    monkeypatch.setitem(store.state, "last_scan", now)
     monkeypatch.setitem(
-        sync.state,
+        store.state,
         "index",
         [
             ("Photos/Phone/a.jpg", False, 10, now, False, now),
@@ -561,8 +562,8 @@ def test_daily_tracking_filters_by_timezone_and_status(media, monkeypatch):
             ("Photos/loose.jpg", False, 40, now, False, now),
         ],
     )
-    sync.q("INSERT INTO files (path, status) VALUES (?, 'uploaded')", (str(media / "Photos/Phone/a.jpg"),))
-    sync.q("INSERT INTO files (path, status) VALUES (?, 'failed')", (str(media / "Photos/Phone/b.mov"),))
+    store.q("INSERT INTO files (path, status) VALUES (?, 'uploaded')", (str(media / "Photos/Phone/a.jpg"),))
+    store.q("INSERT INTO files (path, status) VALUES (?, 'failed')", (str(media / "Photos/Phone/b.mov"),))
     report = sync.folder_report("Photos/Phone", "folders", 7, 330, now)
     today = report["today"]
     assert report["daily"][-1] == {"day": today, "photos": 1, "videos": 1, "backed_up": 1, "waiting": 0, "failed": 1}
@@ -587,7 +588,7 @@ def test_backup_app_buckets_are_hidden_and_files_listed(media):
         (media / "Photos" / "iPhone" / b).mkdir(parents=True, exist_ok=True)
         (media / "Photos" / "iPhone" / b / f"{b}.jpg").write_bytes(b"p" * 10)
     sync.scan()
-    sync.state["last_scan"] = time.time()
+    store.state["last_scan"] = time.time()
     r = sync.folder_report("Photos/iPhone", "folders", 30)
     assert r["buckets"] and r["children"] == [] and r["total"]["files"] == 4
     photos = {c["name"]: c for c in sync.folder_report("Photos", "folders", 30)["children"]}
@@ -598,9 +599,9 @@ def test_backup_app_buckets_are_hidden_and_files_listed(media):
     # Nothing is uploaded yet: the files still show, as waiting (Library would be empty).
     f = sync.folder_files("Photos/iPhone")
     assert f["total"] == 4 and {i["state"] for i in f["items"]} == {"waiting"}
-    sync.q("INSERT INTO files (path, size, mtime, status) VALUES (?, 10, 0, 'uploaded')",
+    store.q("INSERT INTO files (path, size, mtime, status) VALUES (?, 10, 0, 'uploaded')",
            (str(media / "Photos/iPhone/0a/0a.jpg"),))  # fmt: skip
-    sync.q("INSERT INTO files (path, size, mtime, status, error) VALUES (?, 10, 0, 'failed', 'bad file')",
+    store.q("INSERT INTO files (path, size, mtime, status, error) VALUES (?, 10, 0, 'failed', 'bad file')",
            (str(media / "Photos/iPhone/ff/ff.jpg"),))  # fmt: skip
     f = sync.folder_files("Photos/iPhone")
     assert f["counts"] == {"all": 4, "backed_up": 1, "waiting": 2, "failed": 1, "photo": 4, "video": 0}
@@ -616,7 +617,7 @@ def test_overview_only_counts_backed_up_folders(media):
     (media / "Downloads" / "Film").mkdir(parents=True, exist_ok=True)
     (media / "Downloads" / "Film" / "poster.jpg").write_bytes(b"d" * 10)
     sync.scan()
-    sync.state["last_scan"] = time.time()
+    store.state["last_scan"] = time.time()
     top = sync.folder_report("", "folders", 30)
     assert {c["name"] for c in top["children"]} == {"Photos", "Videos"}  # Downloads isn't backed up
     assert top["total"]["files"] == 3
@@ -675,15 +676,15 @@ def test_parallel_uploads(media):
 
     sync.upload_all(Slow({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "skipped"}), sync.scan())
     assert peak[0] == 3
-    statuses = dict(sync.q("SELECT path, status FROM files"))
+    statuses = dict(store.q("SELECT path, status FROM files"))
     assert sorted(statuses.values()) == ["exists", "uploaded", "uploaded"]
-    assert sync.state["done"] == 3 and sync.state["uploading"] == {} and sync.state["current"] is None
+    assert store.state["done"] == 3 and store.state["uploading"] == {} and store.state["current"] is None
     assert sync.update_settings({"upload_workers": 99})["upload_workers"] == sync.UPLOAD_MAX_WORKERS
 
 
 def test_time_zone_setting(monkeypatch):
     monkeypatch.delenv("TZ", raising=False)
-    sync.q("DELETE FROM meta WHERE k='settings'")
+    store.q("DELETE FROM meta WHERE k='settings'")
     assert sync.timezone_name() == ""  # nothing known yet: the saved offset is used as it is
     sync.update_settings({"system_timezone": "Asia/Kolkata"})  # the dashboard device's zone
     st = sync.get_settings()
@@ -699,4 +700,4 @@ def test_time_zone_setting(monkeypatch):
     assert sync.timezone_name() == "Asia/Kolkata"
     monkeypatch.setenv("TZ", "Europe/Berlin")  # TZ given to the app: that is the system default
     assert sync.system_timezone() == "Europe/Berlin"
-    sync.q("DELETE FROM meta WHERE k='settings'")
+    store.q("DELETE FROM meta WHERE k='settings'")

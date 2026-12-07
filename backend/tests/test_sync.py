@@ -10,6 +10,7 @@ import requests
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
+import store
 import sync
 
 # --- gpmc contract: sync.py relies on these internals, so updates must keep them.
@@ -80,28 +81,28 @@ def test_scan_finds_only_media(media):
     todo = sync.scan()
     names = sorted(Path(p).name for p, *_ in todo)
     assert names == ["a.jpg", "b.HEIC", "c.mp4"]
-    assert sync.state["library"]["files"] == 3
-    assert sync.state["library"]["bytes"] == 600
+    assert store.state["library"]["files"] == 3
+    assert store.state["library"]["bytes"] == 600
 
 
 def test_upload_records_results_and_retries(media):
     todo = sync.scan()
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad file")})
     sync.upload_all(client, todo)
-    status = dict((Path(p).name, s) for p, s in sync.q("SELECT path,status FROM files"))
+    status = dict((Path(p).name, s) for p, s in store.q("SELECT path,status FROM files"))
     assert status == {"a.jpg": "uploaded", "b.HEIC": "exists", "c.mp4": "failed"}
 
     # Next scan only retries the failed file.
     assert [Path(p).name for p, *_ in sync.scan()] == ["c.mp4"]
-    assert sync.state["library"]["synced_files"] == 2
+    assert store.state["library"]["synced_files"] == 2
 
 
 def test_outage_does_not_use_up_retries(media):
     todo = sync.scan()
     client = FakeClient({"a.jpg": requests.ConnectionError("offline"), "b.HEIC": "uploading", "c.mp4": "uploading"})
     sync.upload_all(client, todo)
-    assert sync.q("SELECT COUNT(*) FROM files WHERE status='failed'")[0][0] == 0
-    assert "connection" in sync.state["error"]
+    assert store.q("SELECT COUNT(*) FROM files WHERE status='failed'")[0][0] == 0
+    assert "connection" in store.state["error"]
 
 
 def test_gives_up_after_max_attempts(media):
@@ -158,7 +159,7 @@ def test_stats_add_up_per_hour(clean_stats):
     sync.add_stats(t, photos=1, photo_bytes=100)
     sync.add_stats(t + 10, photos=2, photo_bytes=50, peak_up=10.0)
     sync.add_stats(t + 20, net_sent=7, peak_up=5.0)
-    row = sync.sq("SELECT photos, photo_bytes, net_sent, peak_up FROM hourly")
+    row = store.sq("SELECT photos, photo_bytes, net_sent, peak_up FROM hourly")
     assert row == [(3, 150, 7, 10.0)]
 
 
@@ -183,7 +184,7 @@ def test_backfill_from_existing_uploads(clean_stats, media):
     t = time_at("2026-10-01 12:00")
     for name, status in (("a.jpg", "uploaded"), ("c.mp4", "uploaded"), ("b.HEIC", "exists")):
         path = next(str(p) for p in config.MEDIA.rglob(name))
-        sync.q(
+        store.q(
             "INSERT OR REPLACE INTO files (path,size,mtime,status,media_key,error,attempts,updated)"
             " VALUES (?,?,?,?,?,?,0,?)",
             (path, 5, 0, status, "k", "", t),

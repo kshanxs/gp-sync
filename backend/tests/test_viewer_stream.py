@@ -11,6 +11,7 @@ import pytest
 from helpers import post
 
 import config
+import store
 import sync
 
 
@@ -75,7 +76,7 @@ def test_file_details_and_single_retry(server, media):
 
     _, body = post(server + "/api/retry", json.dumps({"path": "Videos/c.mp4"}).encode())
     assert json.loads(body)["ok"] is True
-    assert sync.q("SELECT attempts FROM files WHERE path=?", (str(config.MEDIA / "Videos/c.mp4"),))[0][0] == 0
+    assert store.q("SELECT attempts FROM files WHERE path=?", (str(config.MEDIA / "Videos/c.mp4"),))[0][0] == 0
     _, body = post(server + "/api/retry", json.dumps({"path": "Photos/trip/a.jpg"}).encode())
     assert json.loads(body)["ok"] is False  # not failed: nothing to do
 

@@ -22,13 +22,14 @@ import pytest  # noqa: E402
 from helpers import FAKE_AUTH  # noqa: E402
 
 import config  # noqa: E402
+import store  # noqa: E402
 import sync  # noqa: E402
 
 
 @pytest.fixture
 def media():
-    sync.q("DELETE FROM files")
-    sync.q("DELETE FROM meta WHERE k='settings'")
+    store.q("DELETE FROM files")
+    store.q("DELETE FROM meta WHERE k='settings'")
     # One upload at a time, so tests can rely on the order (test_parallel_uploads covers several).
     sync.update_settings({"upload_workers": 1})
     config.PAUSE_FILE.unlink(missing_ok=True)
@@ -62,5 +63,5 @@ def server():
 
 @pytest.fixture
 def clean_stats():
-    sync.sq("DELETE FROM hourly")
-    sync.q("DELETE FROM meta WHERE k='stats_backfilled'")
+    store.sq("DELETE FROM hourly")
+    store.q("DELETE FROM meta WHERE k='stats_backfilled'")

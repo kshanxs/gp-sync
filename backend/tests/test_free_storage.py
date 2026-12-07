@@ -10,6 +10,7 @@ from gpmc.db import Storage
 from gpmc.models import MediaItem
 
 import config
+import store
 import sync
 
 ACC = "test@example.com"
@@ -105,7 +106,7 @@ def library(tmp_path, monkeypatch, media):
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(sync, "RECLAIM_DIR", tmp_path / "reclaim")
     sync.reclaim_state.clear()
-    sync.q("DELETE FROM reclaim")
+    store.q("DELETE FROM reclaim")
     db = sync._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
@@ -130,7 +131,7 @@ def step(client):
 
 
 def test_report_lists_what_counts_biggest_first(library):
-    sync.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, ?)",
+    store.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, ?)",
            (ACC, hashlib.sha1(b"free").hexdigest()))  # fmt: skip
     r = sync.storage_report(ACC)
     assert [i["key"] for i in r["items"]] == ["BIG", "SMALL"]  # not free, partner or trashed ones
@@ -156,7 +157,7 @@ def test_whole_round_trip(library):
     client = FakeClient(library, google)
     sync.reclaim_queue(ACC, ["BIG"])
     assert step(client)
-    row = sync.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0]
+    row = store.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0]
     assert row[0] == "downloaded" and sync.Path(row[1]).read_bytes() == DATA
     assert client.api.calls == []  # nothing deleted before the original is safe here
 
@@ -165,10 +166,10 @@ def test_whole_round_trip(library):
     assert client.api.calls[:2] == [("trash", [b64(DATA)]), ("delete", [b64(DATA)])]
     assert client.uploads == [(DATA, False, False, 1_700_000_000)]  # free upload, original date
     assert ("favorite", b64(DATA), True) in client.api.calls and ("caption", b64(DATA), "Goa") in client.api.calls
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
 
     step(client)
-    assert sync.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0] == ("done", "")
+    assert store.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0] == ("done", "")
     assert not (sync.RECLAIM_DIR / ACC / "BIG").exists()
     assert sync.storage_report(ACC)["freed"] == {"count": 1, "bytes": len(DATA)}
 
@@ -176,7 +177,7 @@ def test_whole_round_trip(library):
 def test_nothing_is_deleted_where_our_own_uploads_count(library):
     with Storage(library) as st:
         st.update([item("OURS", data=b"ours")])  # counts against storage
-    sync.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, ?)",
+    store.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, ?)",
            (ACC, hashlib.sha1(b"ours").hexdigest()))  # fmt: skip
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"])
@@ -184,7 +185,7 @@ def test_nothing_is_deleted_where_our_own_uploads_count(library):
     step(client)
     assert client.api.calls == [] and client.uploads == []
     # Nothing is even downloaded: it couldn't be replaced, so downloads would only pile up.
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
     assert "own uploads count" in sync.reclaim_state[ACC]["error"]
 
 
@@ -194,14 +195,14 @@ def test_the_hold_note_clears_once_our_uploads_no_longer_count(library):
     with Storage(library) as st:
         st.update([item("OURS", data=b"ours")])
     sha = hashlib.sha1(b"ours").hexdigest()
-    sync.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, ?)", (ACC, sha))
+    store.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, ?)", (ACC, sha))
     sync.reclaim_queue(ACC, ["BIG"])
-    sync.q("UPDATE reclaim SET state='downloaded', error=? WHERE media_key='BIG'", (sync.OURS_COUNT,))
+    store.q("UPDATE reclaim SET state='downloaded', error=? WHERE media_key='BIG'", (sync.OURS_COUNT,))
     assert sync._own_uploads_count(ACC)
-    assert sync.q("SELECT error FROM reclaim WHERE media_key='BIG'")[0][0] == sync.OURS_COUNT
-    sync.q("UPDATE files SET status='exists' WHERE sha1=?", (sha,))  # it turns out not to be ours
+    assert store.q("SELECT error FROM reclaim WHERE media_key='BIG'")[0][0] == sync.OURS_COUNT
+    store.q("UPDATE files SET status='exists' WHERE sha1=?", (sha,))  # it turns out not to be ours
     assert not sync._own_uploads_count(ACC)
-    assert sync.q("SELECT state, error FROM reclaim WHERE media_key='BIG'")[0] == ("downloaded", "")
+    assert store.q("SELECT state, error FROM reclaim WHERE media_key='BIG'")[0] == ("downloaded", "")
 
 
 def test_a_phone_backup_found_in_google_is_not_one_of_our_uploads(library):
@@ -209,7 +210,7 @@ def test_a_phone_backup_found_in_google_is_not_one_of_our_uploads(library):
     Google ('exists') says nothing about GP Sync's own uploads: freeing goes on."""
     with Storage(library) as st:
         st.update([item("PHONE", data=b"phone")])  # counts against storage
-    sync.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'exists', ?, ?)",
+    store.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'exists', ?, ?)",
            (ACC, hashlib.sha1(b"phone").hexdigest()))  # fmt: skip
     assert not sync._own_uploads_count(ACC)
     assert sync.storage_report(ACC)["ours"]["counted"] == 0
@@ -217,7 +218,7 @@ def test_a_phone_backup_found_in_google_is_not_one_of_our_uploads(library):
     sync.reclaim_queue(ACC, ["BIG"])
     step(client)
     step(client)
-    assert client.uploads and sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
+    assert client.uploads and store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
 
 
 def test_a_broken_checksum_from_google_is_skipped(library):
@@ -227,13 +228,13 @@ def test_a_broken_checksum_from_google_is_skipped(library):
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"])
     step(client)  # downloaded
-    sync.q(
+    store.q(
         "UPDATE reclaim SET dedup_key=?, local_hash=? WHERE media_key='BIG'",
         ("{'14': 1885960308, '9': 101}", b64(DATA)),
     )
     step(client)
     assert ("delete", [b64(DATA)]) in client.api.calls and client.uploads
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
     assert not sync._is_hash("{'14': 1}") and sync._is_hash(b64(DATA))
 
 
@@ -252,7 +253,7 @@ def test_retries_when_google_keeps_it(library, monkeypatch):
     step(client)
     step(client)
     assert client.uploads == []
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "in_google"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "in_google"
     sync.reclaim_step(lambda a: client)  # not again within 2 minutes
     assert [c for c in client.api.calls if c[0] == "delete"] == [("delete", [b64(DATA)])]
 
@@ -260,7 +261,7 @@ def test_retries_when_google_keeps_it(library, monkeypatch):
 def test_refuses_a_download_that_is_not_the_original(library):
     sync.reclaim_queue(ACC, ["SMALL"])  # the fake serves other bytes for it
     step(FakeClient(library, set()))
-    state, error, local = sync.q("SELECT state, error, local FROM reclaim WHERE media_key='SMALL'")[0]
+    state, error, local = store.q("SELECT state, error, local FROM reclaim WHERE media_key='SMALL'")[0]
     assert state == "failed" and "changed copy" in error and not local
     assert not list((sync.RECLAIM_DIR / ACC / "SMALL").glob("*.jpg"))
 
@@ -270,7 +271,7 @@ def test_stops_when_google_counts_the_new_upload(library):
     sync.reclaim_queue(ACC, ["BIG"])
     for _ in range(3):
         step(client)
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "counts"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "counts"
     assert sync.reclaim_blocked(ACC) and sync.storage_report(ACC)["blocked"]
     assert (sync.RECLAIM_DIR / ACC / "BIG").exists()  # the downloaded copy is kept
 
@@ -322,7 +323,7 @@ def test_download_waits_during_an_outage(library, monkeypatch):
     monkeypatch.setattr("requests.get", offline)
     sync.reclaim_queue(ACC, ["BIG"])
     assert not step(FakeClient(library, set()))
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
     assert "No connection" in sync.storage_report(ACC)["error"]
     sync.reclaim_state.clear()
 
@@ -359,14 +360,14 @@ def test_nothing_is_deleted_when_the_copy_here_is_gone(library, damage):
     client = FakeClient(library, google)
     sync.reclaim_queue(ACC, ["BIG"])
     step(client)
-    local = sync.Path(sync.q("SELECT local FROM reclaim WHERE media_key='BIG'")[0][0])
+    local = sync.Path(store.q("SELECT local FROM reclaim WHERE media_key='BIG'")[0][0])
     if damage == "deleted":
         local.unlink()
     else:
         local.write_bytes(b"not the original any more")
     step(client)
     assert client.api.calls == []  # Google's copy is left alone
-    assert sync.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0] == ("queued", "")
+    assert store.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0] == ("queued", "")
     step(client)  # downloaded again, then replaced as usual
     step(client)
     assert client.api.calls[:2] == [("trash", [b64(DATA)]), ("delete", [b64(DATA)])]
@@ -394,7 +395,7 @@ def test_free_only_videos_only_photos_or_both(library, server):
     assert r["kinds"] == {"photo": {"count": 2, "bytes": len(DATA) + 5}, "video": {"count": 1, "bytes": 10}}
 
     def queued():
-        return sorted(k for (k,) in sync.q("SELECT media_key FROM reclaim WHERE state='queued'"))
+        return sorted(k for (k,) in store.q("SELECT media_key FROM reclaim WHERE state='queued'"))
 
     assert sync.reclaim_queue_all(ACC, "video") == {"queued": 1}
     assert queued() == ["CLIP"]
@@ -414,12 +415,12 @@ def test_items_from_others_are_never_queued(library):
 
 
 def test_activity_names_each_step(library):
-    sync.sq("DELETE FROM events")
+    store.sq("DELETE FROM events")
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"])
     for _ in range(3):
         step(client)
-    kinds = [k for (k,) in sync.sq("SELECT kind FROM events ORDER BY time")]
+    kinds = [k for (k,) in store.sq("SELECT kind FROM events ORDER BY time")]
     assert kinds == ["downloaded", "deleted", "freed"]
     assert [i["kind"] for i in sync.activity("google")["items"]] == ["freed", "deleted", "downloaded"]
     assert not sync.activity("uploaded")["items"]  # not counted as new uploads
@@ -427,12 +428,12 @@ def test_activity_names_each_step(library):
 
 def test_keep_the_downloaded_copy(library, tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "DOWNLOADS_DIR", tmp_path / "downloads")
-    sync.q("DELETE FROM downloads")
+    store.q("DELETE FROM downloads")
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"], keep=True)
     for _ in range(3):
         step(client)
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
     r = sync.downloads_report()
     assert r["accounts"] == {ACC: {"photos": 1, "videos": 0, "bytes": len(DATA)}}
     item = r["items"][0]
@@ -466,11 +467,11 @@ def test_copies_of_a_file_each_count_but_are_listed_once(library):
     assert [i["key"] for i in lib] == ["LIB"] and lib[0]["quota"] == 3 * len(same)  # the canonical copy
     assert "ALB1" not in [i["key"] for i in r["items"]]
     # Free all queues the photo once, by its canonical key.
-    sync.q("DELETE FROM reclaim")
+    store.q("DELETE FROM reclaim")
     assert sync.reclaim_queue_all(ACC, "all")["queued"] == 3
-    queued = {k for (k,) in sync.q("SELECT media_key FROM reclaim")}
+    queued = {k for (k,) in store.q("SELECT media_key FROM reclaim")}
     assert "LIB" in queued and "ALB1" not in queued and "ALB2" not in queued
-    assert sync.q("SELECT quota FROM reclaim WHERE media_key='LIB'")[0][0] == 3 * len(same)  # freed: all three
+    assert store.q("SELECT quota FROM reclaim WHERE media_key='LIB'")[0][0] == 3 * len(same)  # freed: all three
 
 
 def test_an_item_gone_from_google_is_skipped_not_failed(library):
@@ -481,7 +482,7 @@ def test_an_item_gone_from_google_is_skipped_not_failed(library):
         r.status_code = 404
         raise requests.HTTPError("404 Client Error: Not Found", response=r)
 
-    sync.q("DELETE FROM reclaim")
+    store.q("DELETE FROM reclaim")
 
     class Client:
         class api:
@@ -492,7 +493,7 @@ def test_an_item_gone_from_google_is_skipped_not_failed(library):
     sync.reclaim_queue(ACC, ["BIG"])
     assert step(Client())  # did work (handled the 404), no crash
     # The item is dropped from the queue, not left as a failure.
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'") == []
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'") == []
 
 
 def test_filtering_by_kind_fills_the_list(library):
@@ -531,13 +532,13 @@ def test_googles_edited_copy_is_accepted_and_replaced_with_its_own_checksum(libr
     monkeypatch.setattr("requests.get", lambda url, **kw: FakeResponse(edited))
     sync.reclaim_queue(ACC, ["BIG"])
     step(client)
-    state, local_hash = sync.q("SELECT state, local_hash FROM reclaim WHERE media_key='BIG'")[0]
+    state, local_hash = store.q("SELECT state, local_hash FROM reclaim WHERE media_key='BIG'")[0]
     assert state == "downloaded" and local_hash == b64(edited)
     step(client)
     assert ("trash", [b64(DATA)]) in client.api.calls  # Google's item goes by its dedup key
     assert digests == [hashlib.sha1(edited).digest()]  # the file here goes up with its own checksum
     assert ("caption", b64(edited), "Goa") in client.api.calls  # details land on the new item
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
 
 
 def test_a_download_matching_no_checksum_google_lists_is_still_refused(library, monkeypatch):
@@ -550,7 +551,7 @@ def test_a_download_matching_no_checksum_google_lists_is_still_refused(library, 
     }
     sync.reclaim_queue(ACC, ["SMALL"])  # the fixture serves "tampered" bytes for it
     step(client)
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='SMALL'")[0][0] == "failed"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='SMALL'")[0][0] == "failed"
 
 
 def test_several_items_move_at_once(library, monkeypatch):
@@ -559,7 +560,7 @@ def test_several_items_move_at_once(library, monkeypatch):
     try:
         sync.reclaim_queue(ACC, ["BIG", "SMALL"])
         step(FakeClient(library, {b64(DATA), b64(b"small")}))
-        assert sorted(s for (s,) in sync.q("SELECT state FROM reclaim")) == ["downloaded", "downloaded"]
+        assert sorted(s for (s,) in store.q("SELECT state FROM reclaim")) == ["downloaded", "downloaded"]
     finally:
         sync.update_settings({"reclaim": {"workers": 4}})
 
@@ -573,13 +574,13 @@ def test_workers_setting_is_kept_in_range():
 
 def test_paused_account_starts_nothing(library):
     sync.reclaim_queue(ACC, ["BIG"])
-    sync.meta_set(f"reclaim_paused:{ACC}", "1")
+    store.meta_set(f"reclaim_paused:{ACC}", "1")
     try:
         assert not step(FakeClient(library, {b64(DATA)}))
-        assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
+        assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
         assert sync.storage_report(ACC)["paused"] and sync.reclaim_summary()[ACC]["paused"]
     finally:
-        sync.meta_set(f"reclaim_paused:{ACC}", "0")
+        store.meta_set(f"reclaim_paused:{ACC}", "0")
 
 
 def test_pause_everything_sets_each_jobs_pause(library):
@@ -589,9 +590,9 @@ def test_pause_everything_sets_each_jobs_pause(library):
     try:
         assert not sync.all_paused()
         sync.pause_all(True)
-        assert sync.all_paused() and sync.reclaim_paused(ACC) and sync.meta_get("copy_paused") == "1"
+        assert sync.all_paused() and sync.reclaim_paused(ACC) and store.meta_get("copy_paused") == "1"
         assert not step(FakeClient(library, {b64(DATA)}))
-        assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
+        assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
     finally:
         sync.pause_all(False)
     assert not config.PAUSE_FILE.exists() and not sync.reclaim_paused(ACC)
@@ -599,11 +600,11 @@ def test_pause_everything_sets_each_jobs_pause(library):
 
 
 def test_pause_from_1_5_8_is_kept_per_job(library):
-    sync.q("DELETE FROM meta WHERE k='pause_split'")
+    store.q("DELETE FROM meta WHERE k='pause_split'")
     config.PAUSE_FILE.touch()
     try:
         sync.split_pause()
-        assert sync.reclaim_paused(ACC) and sync.meta_get("copy_paused") == "1"
+        assert sync.reclaim_paused(ACC) and store.meta_get("copy_paused") == "1"
     finally:
         sync.pause_all(False)
     config.PAUSE_FILE.touch()
@@ -618,7 +619,7 @@ def test_no_caption_is_not_copied_as_braces(library):
         st.update([item("BIG", is_favorite=True, caption="{}")])
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"])
-    assert sync.q("SELECT caption FROM reclaim WHERE media_key='BIG'")[0][0] == ""
+    assert store.q("SELECT caption FROM reclaim WHERE media_key='BIG'")[0][0] == ""
     step(client)
     step(client)
     assert not [c for c in client.api.calls if c[0] == "caption"]
@@ -626,7 +627,7 @@ def test_no_caption_is_not_copied_as_braces(library):
 
 def test_braces_set_by_older_versions_are_cleared_once(library):
     sync.reclaim_queue(ACC, ["BIG"])
-    sync.q("UPDATE reclaim SET state='done', caption='{}' WHERE media_key='BIG'")
+    store.q("UPDATE reclaim SET state='done', caption='{}' WHERE media_key='BIG'")
     client = FakeClient(library, set())
     assert sync.caption_repair_step(ACC, lambda a: client)
     assert ("caption", b64(DATA), "") in client.api.calls
@@ -651,7 +652,7 @@ def test_pause_lets_the_download_under_way_finish(library, monkeypatch):
     class Halfway(FakeResponse):
         def iter_content(self, n):
             yield DATA[:100]
-            sync.meta_set(f"reclaim_paused:{ACC}", "1")  # the user presses pause now
+            store.meta_set(f"reclaim_paused:{ACC}", "1")  # the user presses pause now
             yield DATA[100:]
 
     monkeypatch.setattr("requests.get", lambda url, **kw: Halfway(DATA))
@@ -659,12 +660,12 @@ def test_pause_lets_the_download_under_way_finish(library, monkeypatch):
     sync.reclaim_queue(ACC, ["BIG"])
     try:
         assert step(client)
-        assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0] == ("downloaded",)
+        assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0] == ("downloaded",)
         assert not step(client)  # paused: the next step (delete and upload) waits
         assert client.api.calls == []  # nothing touched in Google
         assert sync.reclaim_state[ACC]["jobs"] == {}
     finally:
-        sync.meta_set(f"reclaim_paused:{ACC}", "0")
+        store.meta_set(f"reclaim_paused:{ACC}", "0")
 
 
 def test_diagnostics_list_items_being_moved(library):
@@ -678,9 +679,9 @@ def test_diagnostics_list_items_being_moved(library):
 
 
 def test_report_says_how_many_gp_sync_uploads_went_to_the_account(library):
-    sync.q("DELETE FROM files")
+    store.q("DELETE FROM files")
     assert sync.storage_report(ACC)["ours"]["uploaded"] == 0
-    sync.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, 'ab')", (ACC,))
+    store.q("INSERT INTO files (path, status, account, sha1) VALUES ('x', 'uploaded', ?, 'ab')", (ACC,))
     assert sync.storage_report(ACC)["ours"]["uploaded"] == 1
 
 
@@ -689,7 +690,7 @@ def test_report_shows_what_is_left_and_the_speed(library):
     left = sync.storage_report(ACC)["left"]
     assert left["count"] == 2 and left["bytes"] == len(DATA) + 5 and left["rate"] == 0
     now = sync.time.time()
-    sync.q("UPDATE reclaim SET state='done', started=?, finished=? WHERE media_key='SMALL'", (now - 10, now))
+    store.q("UPDATE reclaim SET state='done', started=?, finished=? WHERE media_key='SMALL'", (now - 10, now))
     left = sync.storage_report(ACC)["left"]
     assert left["count"] == 1 and left["rate"] == pytest.approx(0.5)  # 5 bytes in 10 seconds
 
@@ -706,7 +707,7 @@ def test_freed_report_times_each_step(library):
     sync.reclaim_queue(ACC, ["BIG"])
     for _ in range(3):
         step(client)
-    got, sent, started, finished = sync.q(
+    got, sent, started, finished = store.q(
         "SELECT downloaded_at, uploaded_at, started, finished FROM reclaim WHERE media_key='BIG'"
     )[0]
     assert started <= got <= sent <= finished
@@ -717,10 +718,10 @@ def test_freed_report_times_each_step(library):
 
 
 def test_more_than_eight_at_once_saved_earlier_is_kept_within_eight():
-    sync.meta_set("settings", '{"reclaim": {"workers": 16}, "upload_workers": 9}')
+    store.meta_set("settings", '{"reclaim": {"workers": 16}, "upload_workers": 9}')
     st = sync.get_settings()
     assert st["reclaim"]["workers"] == 8 and st["upload_workers"] == 8
-    sync.q("DELETE FROM meta WHERE k='settings'")
+    store.q("DELETE FROM meta WHERE k='settings'")
 
 
 # ---- the checker runs apart, and copies already on this server are used first
@@ -731,7 +732,7 @@ def test_new_items_start_while_the_checker_waits_for_google(library):
     sync.reclaim_queue(ACC, ["BIG"])
     for _ in range(2):
         step(client)  # downloaded, then uploaded again: waits to be confirmed
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
 
     def slow_read(show_progress=True):
         raise AssertionError("starting items must not read the library")
@@ -739,7 +740,7 @@ def test_new_items_start_while_the_checker_waits_for_google(library):
     client.update_cache = slow_read
     sync.reclaim_queue(ACC, ["SMALL"])
     sync.reclaim_step(lambda a: client)  # SMALL starts (its fake download fails) without a library read
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='SMALL'")[0][0] == "failed"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='SMALL'")[0][0] == "failed"
 
 
 def test_checker_waits_for_google_to_list_a_fresh_upload(library):
@@ -751,7 +752,7 @@ def test_checker_waits_for_google_to_list_a_fresh_upload(library):
     assert not sync.check_step(ACC, lambda a: client)  # uploaded a moment ago: not read yet
     later = sync.time.time() + sync.CHECK_SETTLE + 1
     assert sync.check_step(ACC, lambda a: client, now=later)
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
     assert not sync.check_step(ACC, lambda a: client, now=later + 5)  # nothing left to check
     assert sync.storage_report(ACC)["check"]["waiting"] == 0
 
@@ -761,7 +762,7 @@ def _on_this_server(tmp_path, data, name="IMG_1.jpg", account="other@example.com
     original.parent.mkdir(parents=True, exist_ok=True)
     original.write_bytes(data)
     sync.os.utime(original, (1_600_000_000, 1_600_000_000))
-    sync.q("INSERT OR REPLACE INTO files (path, size, status, account, sha1, updated) VALUES (?,?,?,?,?,?)",
+    store.q("INSERT OR REPLACE INTO files (path, size, status, account, sha1, updated) VALUES (?,?,?,?,?,?)",
            (str(original), len(data), "uploaded", account, hashlib.sha1(data).hexdigest(), 1))  # fmt: skip
     return original
 
@@ -777,7 +778,7 @@ def test_uses_the_copy_on_this_server_instead_of_downloading(library, tmp_path, 
     sync.reclaim_queue(ACC, ["BIG"])
     for _ in range(3):
         step(client)
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
     assert client.uploads[0][0] == DATA
     # The original is untouched: still there, same bytes, same time.
     assert original.read_bytes() == DATA and original.stat().st_mtime == 1_600_000_000
@@ -789,7 +790,7 @@ def test_a_changed_copy_on_this_server_is_not_used(library, tmp_path):
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"])
     step(client)  # downloaded from Google instead
-    state, local = sync.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0]
+    state, local = store.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0]
     assert state == "downloaded" and sync.Path(local).read_bytes() == DATA
 
 
@@ -800,7 +801,7 @@ def test_each_account_reports_what_still_counts(library):
     assert s["counted"] == len(DATA) + 5 + 5
     with Storage(library) as st:
         st.update([item("BIG", quota=0), item("SMALL", data=b"small", quota=0)])
-    sync.meta_set(f"library_refreshed:{ACC}", "2")  # as every library read does
+    store.meta_set(f"library_refreshed:{ACC}", "2")  # as every library read does
     assert sync.storage_summary()[ACC]["counted"] == 5  # read again after the library changed
 
 
@@ -819,9 +820,9 @@ def test_auto_free_queues_new_phone_backups_only(library, monkeypatch):
     assert not sync.auto_free_step(ACC, lambda a: client, now=now)  # off by default
     sync.update_settings({"reclaim": {"auto": True}})
     try:
-        sync.q("INSERT INTO reclaim (account, media_key, state) VALUES (?, 'SMALL', 'failed')", (ACC,))
+        store.q("INSERT INTO reclaim (account, media_key, state) VALUES (?, 'SMALL', 'failed')", (ACC,))
         assert sync.auto_free_step(ACC, lambda a: client, now=now)
-        assert dict(sync.q("SELECT media_key, state FROM reclaim WHERE account=?", (ACC,))) == {
+        assert dict(store.q("SELECT media_key, state FROM reclaim WHERE account=?", (ACC,))) == {
             "BIG": "queued",  # new: queued
             "SMALL": "failed",  # handled before: left as it is
         }
@@ -829,10 +830,10 @@ def test_auto_free_queues_new_phone_backups_only(library, monkeypatch):
         with Storage(library) as st:  # a phone backup a minute ago: still settling
             st.update([item("NEW", data=b"new", server_creation_timestamp=(now + 16 * 60 - 60) * 1000)])
         assert not sync.auto_free_step(ACC, lambda a: client, now=now + 16 * 60)
-        sync.meta_set(f"reclaim_paused:{ACC}", "1")
+        store.meta_set(f"reclaim_paused:{ACC}", "1")
         assert not sync.auto_free_step(ACC, lambda a: client, now=now + 60 * 60)  # paused: nothing
     finally:
-        sync.meta_set(f"reclaim_paused:{ACC}", "0")
+        store.meta_set(f"reclaim_paused:{ACC}", "0")
         sync.update_settings({"reclaim": {"auto": False}})
 
 
@@ -895,12 +896,12 @@ def test_an_earlier_free_upload_is_not_taken_for_the_original(library, monkeypat
         st.update([item("UP", data=edited, quota=0)])  # the earlier free upload
     sync.reclaim_queue(ACC, ["BIG"])
     sync._reclaim_checked.clear()
-    sync.q("UPDATE reclaim SET state='in_google', local=?, local_hash=? WHERE media_key='BIG'",
+    store.q("UPDATE reclaim SET state='in_google', local=?, local_hash=? WHERE media_key='BIG'",
            (str(folder / "BIG.jpg"), b64(edited)))  # fmt: skip
     client = FakeClient(library, {b64(edited)})  # the original (b64(DATA)) is gone from Google
     client.api = KeyedApi(client.api.google, {b64(edited): "UP"})
     sync.reclaim_step(lambda a: client)
-    state, new_key = sync.q("SELECT state, new_key FROM reclaim WHERE media_key='BIG'")[0]
+    state, new_key = store.q("SELECT state, new_key FROM reclaim WHERE media_key='BIG'")[0]
     assert (state, new_key) == ("checking", "UP")
     assert client.uploads == [] and not [c for c in client.api.calls if c[0] in ("trash", "delete")]
 
@@ -914,13 +915,13 @@ def test_the_original_and_an_earlier_upload_both_there(library, monkeypatch):
     folder.mkdir(parents=True)
     (folder / "BIG.jpg").write_bytes(edited)
     sync.reclaim_queue(ACC, ["BIG"])
-    sync.q("UPDATE reclaim SET state='downloaded', local=?, local_hash=? WHERE media_key='BIG'",
+    store.q("UPDATE reclaim SET state='downloaded', local=?, local_hash=? WHERE media_key='BIG'",
            (str(folder / "BIG.jpg"), b64(edited)))  # fmt: skip
     client = FakeClient(library, {b64(DATA), b64(edited)})
     client.api = KeyedApi(client.api.google, {b64(DATA): "BIG", b64(edited): "UP"})
     sync._reclaim_checked.clear()
     sync.reclaim_step(lambda a: client)
-    state, new_key = sync.q("SELECT state, new_key FROM reclaim WHERE media_key='BIG'")[0]
+    state, new_key = store.q("SELECT state, new_key FROM reclaim WHERE media_key='BIG'")[0]
     assert (state, new_key) == ("checking", "UP") and client.uploads == []
     # Deleted from the Trash twice: Google can miss the first while the item is still on its way there.
     assert [c for c in client.api.calls if c[0] == "delete"] == [("delete", [b64(DATA)])] * 2
@@ -939,7 +940,7 @@ def test_freed_originals_left_in_the_trash_are_emptied(library):
             item("NEWSMALL", data=b"small", quota=0),  # same bytes: deleting by checksum could hit it
         ])  # fmt: skip
     for key, dedup, new in (("OLDBIG", b64(DATA), "NEWBIG"), ("OLDSMALL", b64(b"small"), "NEWSMALL")):
-        sync.q("INSERT INTO reclaim (account, media_key, dedup_key, name, state, new_key, updated) "
+        store.q("INSERT INTO reclaim (account, media_key, dedup_key, name, state, new_key, updated) "
                "VALUES (?, ?, ?, ?, 'done', ?, 0)", (ACC, key, dedup, key, new))  # fmt: skip
     sync._trash_tried.clear()
     client = FakeClient(library, set())
@@ -977,16 +978,16 @@ def test_an_item_can_be_freed_with_googles_copy_when_chosen(library, monkeypatch
     client = FakeClient(library, {b64(orig)})
     sync.reclaim_queue(ACC, ["PIC"])
     step(client)
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='PIC'")[0][0] == "failed"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='PIC'")[0][0] == "failed"
     assert not [c for c in client.api.calls if c[0] in ("trash", "delete")]  # nothing touched in Google
     assert sync.reclaim_use_copy(ACC, ["PIC", "BIG"]) == {"queued": 1}  # only items refused for that
     step(client)
-    state, local_hash = sync.q("SELECT state, local_hash FROM reclaim WHERE media_key='PIC'")[0]
+    state, local_hash = store.q("SELECT state, local_hash FROM reclaim WHERE media_key='PIC'")[0]
     assert state == "downloaded" and local_hash == b64(changed)
     step(client)
     assert ("delete", [b64(orig)]) in client.api.calls
     assert client.uploads[0][0] == changed  # Google's copy goes back up, free
-    assert sync.q("SELECT state FROM reclaim WHERE media_key='PIC'")[0][0] == "checking"
+    assert store.q("SELECT state FROM reclaim WHERE media_key='PIC'")[0][0] == "checking"
 
 
 def test_a_smaller_reencoded_copy_is_never_used(library, monkeypatch):
@@ -1000,6 +1001,6 @@ def test_a_smaller_reencoded_copy_is_never_used(library, monkeypatch):
     step(client)
     sync.reclaim_use_copy(ACC, ["PIC"])
     step(client)
-    state, error = sync.q("SELECT state, error FROM reclaim WHERE media_key='PIC'")[0]
+    state, error = store.q("SELECT state, error FROM reclaim WHERE media_key='PIC'")[0]
     assert state == "failed" and "much smaller" in error
     assert not [c for c in client.api.calls if c[0] in ("trash", "delete")] and not client.uploads

@@ -8,6 +8,7 @@ from blackboxprotobuf import encode_message
 from gpmc.db import Storage
 from test_live_photos import gitem
 
+import store
 import sync
 
 TRICKY = "AF1QipN4Oup1ne-USW2YuppaZHXBxM1DqZlo0DVuoUBo"  # a real key that reads as a message
@@ -45,7 +46,7 @@ def test_files_that_failed_this_way_are_fixed(media, tmp_path, monkeypatch):
     missing.write_bytes(b"photo not listed yet")
     err = "ProgrammingError: Error binding parameter 5: type 'dict' is not supported"
     for p in (there, missing):
-        sync.q("INSERT OR REPLACE INTO files (path, size, mtime, status, media_key, error, attempts, updated, account) "
+        store.q("INSERT OR REPLACE INTO files (path, size, mtime, status, media_key, error, attempts, updated, account) "  # noqa: E501
                "VALUES (?,?,?,'failed',NULL,?,3,?,?)", (str(p), 1, 1, err, time.time(), acc))  # fmt: skip
     dedup = sync._b64_hash(hashlib.sha1(there.read_bytes()).digest())
     db = sync._library_db(acc)
@@ -53,7 +54,7 @@ def test_files_that_failed_this_way_are_fixed(media, tmp_path, monkeypatch):
     with Storage(db) as s:
         s.update([gitem(TRICKY, dedup)])
     assert sync.fix_dict_key_failures() == 2
-    rows = dict((p, r) for p, *r in sync.q("SELECT path, status, media_key, attempts FROM files WHERE path IN (?,?)",
+    rows = dict((p, r) for p, *r in store.q("SELECT path, status, media_key, attempts FROM files WHERE path IN (?,?)",
                                           (str(there), str(missing))))  # fmt: skip
     assert rows[str(there)] == ["exists", TRICKY, 0]  # in Google: recorded, nothing uploaded again
     assert rows[str(missing)] == ["failed", None, 0]  # tried again

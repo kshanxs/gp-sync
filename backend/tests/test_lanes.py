@@ -3,6 +3,7 @@
 import threading
 import time
 
+import store
 import sync
 
 
@@ -34,15 +35,15 @@ def test_refresh_requests_are_taken_once_per_account():
 
 
 def test_steps_only_touch_their_own_account(media):
-    sync.q("DELETE FROM reclaim")
-    sync.q(
+    store.q("DELETE FROM reclaim")
+    store.q(
         "INSERT INTO reclaim (account, media_key, dedup_key, name, size, quota, state, updated) "
         "VALUES ('other@x.com', 'K', 'D', 'n.jpg', 1, 1, 'queued', 0)"
     )
     called = []
     assert not sync.reclaim_step(lambda a: called.append(a), account="test@example.com")
     assert called == []  # the other account's item is left to its own lane
-    sync.q("DELETE FROM reclaim")
+    store.q("DELETE FROM reclaim")
 
 
 def test_downloads_reserve_disk_space(monkeypatch):

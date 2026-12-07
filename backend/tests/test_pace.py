@@ -8,6 +8,7 @@ import pytest
 import requests
 
 import pace
+import store
 import sync
 
 MB = 1024**2
@@ -103,7 +104,7 @@ def test_wait_blocks_until_a_turn_and_stops_when_asked():
 
 
 def test_old_settings_move_to_dynamic_once(media):
-    sync.q("DELETE FROM meta WHERE k='pace_dynamic'")
+    store.q("DELETE FROM meta WHERE k='pace_dynamic'")
     sync.update_settings({"upload_workers": 3, "reclaim": {"workers": 4}})
     sync.migrate_pace()
     st = sync.get_settings()
@@ -133,12 +134,12 @@ def test_dynamic_upload_slows_down_instead_of_stopping(media):
     acc = sync.accounts()[0][0]
     pace.get(acc, "upload").limit = 6
     sync.upload_all(Busy(outcomes), sync.scan())
-    statuses = dict(sync.q("SELECT path, status FROM files"))
+    statuses = dict(store.q("SELECT path, status FROM files"))
     assert sorted(statuses.values()) == ["uploaded"] * 3 and tried.count("a.jpg") == 2
     assert pace.get(acc, "upload").limit == 3
 
-    sync.q("DELETE FROM files")
+    store.q("DELETE FROM files")
     tried.clear()
     sync.update_settings({"upload_workers": 1})
     sync.upload_all(Busy(outcomes), sync.scan())
-    assert tried.count("a.jpg") == 1 and "Google is busy" in sync.state["error"]
+    assert tried.count("a.jpg") == 1 and "Google is busy" in store.state["error"]

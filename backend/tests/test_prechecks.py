@@ -7,6 +7,7 @@ import pytest
 from gpmc.db import Storage
 from test_free_storage import item
 
+import store
 import sync
 
 MAIN, TWO = "test@example.com", "two@example.com"
@@ -29,9 +30,9 @@ class Lib:
 
 @pytest.fixture
 def two(media, tmp_path, monkeypatch):
-    sync.q("DELETE FROM copies")
-    sync.q("DELETE FROM prechecks")
-    sync.q("DELETE FROM hashes")
+    store.q("DELETE FROM copies")
+    store.q("DELETE FROM prechecks")
+    store.q("DELETE FROM hashes")
     sync.save_account(SECOND)
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     sync._library_db(TWO).parent.mkdir(parents=True)
@@ -39,8 +40,8 @@ def two(media, tmp_path, monkeypatch):
     sync.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
     sync.scan()
     yield
-    sync.q("DELETE FROM copies")
-    sync.q("DELETE FROM prechecks")
+    store.q("DELETE FROM copies")
+    store.q("DELETE FROM prechecks")
 
 
 def add_two(folders):
@@ -78,7 +79,7 @@ def test_matches_are_recorded_without_uploading_and_the_rest_waits(two):
     c = run(TWO, lib)
     assert lib.reads == 1
     assert (c["state"], c["total"], c["matched"], c["new"], c["new_bytes"]) == ("ready", 2, 1, 1, 200)
-    rows = sync.q("SELECT path, status, media_key, error FROM copies WHERE account=?", (TWO,))
+    rows = store.q("SELECT path, status, media_key, error FROM copies WHERE account=?", (TWO,))
     assert [(r[0].rsplit("/", 1)[-1], r[1], r[2], r[3]) for r in rows] == [
         ("a.jpg", "exists", "K0", sync.PRECHECK_NOTE)
     ]
@@ -95,17 +96,17 @@ def test_matches_are_recorded_without_uploading_and_the_rest_waits(two):
 def test_files_already_hashed_are_not_read_again(two, monkeypatch):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN]})
     run(TWO, Lib(sync._library_db(TWO), []))
-    assert sync.q("SELECT COUNT(*) FROM hashes")[0][0] == 2
+    assert store.q("SELECT COUNT(*) FROM hashes")[0][0] == 2
     monkeypatch.setattr(sync.media, "sha1_file", lambda p: pytest.fail("read again"))
     sync.precheck_retry(TWO)  # only failed checks go again: make it wait by hand
-    sync.q("UPDATE prechecks SET state='waiting'")
+    store.q("UPDATE prechecks SET state='waiting'")
     assert run(TWO, Lib(sync._library_db(TWO), []))["new"] == 2
 
 
 def test_a_new_main_account_is_checked_into_the_backup_records(two):
     add_two({"Photos": [TWO, MAIN], "Videos": [MAIN]})
     run(TWO, Lib(sync._library_db(TWO), [b"y" * 200]))
-    row = sync.q("SELECT status, account, error FROM files WHERE path LIKE '%b.HEIC'")[0]
+    row = store.q("SELECT status, account, error FROM files WHERE path LIKE '%b.HEIC'")[0]
     assert row == ("exists", TWO, sync.PRECHECK_NOTE)
 
 

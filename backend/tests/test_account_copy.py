@@ -9,6 +9,7 @@ import requests
 from gpmc.db import Storage
 from test_free_storage import DATA, FakeClient, FakeResponse, b64, item
 
+import store
 import sync
 
 SRC, DST = "test@example.com", "second@example.com"
@@ -29,8 +30,8 @@ def libs(tmp_path, monkeypatch, media):
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(sync, "COPY_DIR", tmp_path / "copy")
     sync.copy_state.clear()
-    sync.q("DELETE FROM copyjobs")
-    sync.meta_set("copy_paused", "0")
+    store.q("DELETE FROM copyjobs")
+    store.meta_set("copy_paused", "0")
     dbs = {}
     for acc, items in (
         (SRC, [
@@ -75,13 +76,13 @@ def test_filters_and_copy(libs):
     dst = made[DST]
     assert [(data, quota) for data, quota, *_ in dst.uploads] == [(DATA, False)]  # free upload
     assert ("favorite", b64(DATA), True) in dst.api.calls and ("caption", b64(DATA), "Goa") in dst.api.calls
-    assert sync.q("SELECT state, new_key FROM copyjobs WHERE media_key='NEW'")[0] == ("copied", "NEW")
+    assert store.q("SELECT state, new_key FROM copyjobs WHERE media_key='NEW'")[0] == ("copied", "NEW")
     assert not (sync.COPY_DIR / "NEW").exists()  # the temporary file is gone
     assert made[SRC].uploads == []  # nothing changes in the account copied from
 
     assert not sync.copy_step(get)  # list done
     assert sync.check_step(DST, get, force=True)  # the checker confirms the copy is free
-    assert sync.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "done"
+    assert store.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "done"
     r = sync.copy_report(SRC, DST)
     assert r["jobs"]["verified"] == 1 and r["todo"]["photo"]["count"] == 1
 
@@ -90,7 +91,7 @@ def test_already_there_is_skipped(libs):
     sync.copy_start(SRC, DST, ["photo"], 2020, None)
     _, get = clients(libs, SkippingClient)
     sync.copy_step(get)
-    assert sync.q("SELECT state FROM copyjobs WHERE src=?", (SRC,)) == [("exists",)]
+    assert store.q("SELECT state FROM copyjobs WHERE src=?", (SRC,)) == [("exists",)]
     dups = sync.copy_report(SRC, DST)["duplicates"]
     assert dups["count"] == 3  # in the other account, twice in this one, and found while uploading
 
@@ -100,18 +101,18 @@ def test_pauses_when_copies_count(libs):
     _, get = clients(libs, quota=99)
     sync.copy_step(get)
     sync.check_step(DST, get, force=True)
-    assert sync.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "counts"
+    assert store.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "counts"
     assert sync.copy_report(SRC, DST)["paused"]
     with pytest.raises(ValueError, match="counted"):
         sync.copy_start(SRC, DST, keys=["CLIP"])
-    assert sync.meta_get("copy_paused") == "1"
+    assert store.meta_get("copy_paused") == "1"
 
 
 def test_wrong_download_fails_and_outage_waits(libs, monkeypatch):
     sync.copy_start(SRC, DST, ["photo"], None, 2018)  # OLD: served tampered
     _, get = clients(libs)
     sync.copy_step(get)
-    state, error = sync.q("SELECT state, error FROM copyjobs WHERE media_key='OLD'")[0]
+    state, error = store.q("SELECT state, error FROM copyjobs WHERE media_key='OLD'")[0]
     assert state == "failed" and "changed copy" in error
     assert sync.copy_retry(SRC, DST) == {"queued": 1}
 
@@ -120,7 +121,7 @@ def test_wrong_download_fails_and_outage_waits(libs, monkeypatch):
 
     monkeypatch.setattr("requests.get", offline)
     assert not sync.copy_step(get)
-    assert sync.q("SELECT state FROM copyjobs WHERE media_key='OLD'")[0][0] == "queued"
+    assert store.q("SELECT state FROM copyjobs WHERE media_key='OLD'")[0][0] == "queued"
     assert "No connection" in sync.copy_report(SRC, DST)["error"]
     assert sync.copy_stop(SRC, DST) == {"removed": 1}
 
@@ -150,9 +151,9 @@ def test_removed_account_pauses_instead_of_failing(libs):
     sync.remove_account(DST)
     _, get = clients(libs)
     assert not sync.copy_step(get)
-    r = sync.q("SELECT state FROM copyjobs WHERE src=?", (SRC,))
+    r = store.q("SELECT state FROM copyjobs WHERE src=?", (SRC,))
     assert {s for (s,) in r} == {"queued"}
-    assert sync.meta_get("copy_paused") == "1" and "no longer connected" in sync.copy_state[(SRC, DST)]["error"]
+    assert store.meta_get("copy_paused") == "1" and "no longer connected" in sync.copy_state[(SRC, DST)]["error"]
 
 
 def test_failed_check_does_not_fail_the_copy(libs, monkeypatch):
@@ -166,7 +167,7 @@ def test_failed_check_does_not_fail_the_copy(libs, monkeypatch):
     sync.check_state.clear()
     sync.copy_step(get)
     assert not sync.check_step(DST, get, force=True)
-    assert sync.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "copied"
+    assert store.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "copied"
     st = sync.check_state[DST]
     assert st["wait"] == 2 * sync.CHECK_EVERY and "locked" in st["error"]  # waits longer before trying again
 
@@ -183,16 +184,16 @@ def test_selecting_items_filters_and_preserves_duplicate_safety(libs):
     assert sync.copy_candidates(SRC, DST, query="clip")["items"][0]["key"] == "CLIP"
     assert sync.copy_start(SRC, DST, keys=[]) == {"queued": 0}
     assert sync.copy_start(SRC, DST, keys=["CLIP", "SHARED", "PARTNER", "no-such-key"]) == {"queued": 1}
-    assert sync.q("SELECT media_key FROM copyjobs WHERE src=? AND dst=?", (SRC, DST)) == [("CLIP",)]
+    assert store.q("SELECT media_key FROM copyjobs WHERE src=? AND dst=?", (SRC, DST)) == [("CLIP",)]
     assert sync.copy_start(SRC, DST, keys=["CLIP"]) == {"queued": 0}
     with pytest.raises(ValueError):
         sync.copy_start(SRC, DST, keys="CLIP")
 
 
 def test_start_does_not_override_manual_pause(libs):
-    sync.meta_set("copy_paused", "1")
+    store.meta_set("copy_paused", "1")
     assert sync.copy_start(SRC, DST, keys=["CLIP"]) == {"queued": 1}
-    assert sync.meta_get("copy_paused") == "1"
+    assert store.meta_get("copy_paused") == "1"
 
 
 def test_copy_requires_both_read_libraries(libs, tmp_path, monkeypatch):
@@ -228,7 +229,7 @@ def test_several_items_are_copied_at_once_and_timed(libs, monkeypatch):
     sync.copy_start(SRC, DST, ["photo", "video"], None, None)
     _made, get = clients(libs)
     assert sync.copy_step(get)  # one step starts up to "Items at once" (4) copies together
-    states = dict(sync.q("SELECT media_key, state FROM copyjobs"))
+    states = dict(store.q("SELECT media_key, state FROM copyjobs"))
     assert list(states.values()).count("copied") == 3, states
     jobs = sync.copy_report(SRC, DST)["jobs"]
     assert jobs["timed"] == 3 and jobs["seconds"] >= 0 and jobs["timed_bytes"] > 0
@@ -248,7 +249,7 @@ def test_copy_uses_the_file_on_this_server(libs, tmp_path, monkeypatch):
     sync.copy_start(SRC, DST, ["photo"], 2020, None)
     made, get = clients(libs)
     sync.copy_step(get)
-    assert sync.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "copied"
+    assert store.q("SELECT state FROM copyjobs WHERE media_key='NEW'")[0][0] == "copied"
     assert made[DST].uploads[0][0] == SAME
 
 
@@ -257,9 +258,9 @@ def test_copy_uses_the_file_on_this_server(libs, tmp_path, monkeypatch):
 
 @pytest.fixture
 def mirrors(libs):
-    sync.q("DELETE FROM mirrors")
+    store.q("DELETE FROM mirrors")
     yield libs
-    sync.q("DELETE FROM mirrors")
+    store.q("DELETE FROM mirrors")
 
 
 def mirror_clients(libs):
@@ -275,7 +276,7 @@ def test_keep_in_sync_queues_what_is_missing(mirrors):
     assert sync.mirror_get(DST, SRC) == "reverse"
     _, get = mirror_clients(mirrors)
     assert sync.mirror_step(get)  # turned on: compared straight away
-    queued = {k for (k,) in sync.q("SELECT media_key FROM copyjobs WHERE src=? AND dst=?", (SRC, DST))}
+    queued = {k for (k,) in store.q("SELECT media_key FROM copyjobs WHERE src=? AND dst=?", (SRC, DST))}
     assert queued == {"NEW", "OLD", "CLIP"}  # not SHARED (already there), NEW-AGAIN (twice) or the partner's
     info = sync.copy_report(SRC, DST)["mirror"]
     assert info["mode"] == "one" and info["queued"] == 3 and info["next_run"] > info["last_run"]
@@ -286,15 +287,15 @@ def test_both_ways_never_copies_a_copy_back(mirrors):
     sync.mirror_set(SRC, DST, "both")
     _, get = mirror_clients(mirrors)
     sync.mirror_step(get)
-    sync.q("DELETE FROM copyjobs WHERE src=? AND media_key != 'NEW'", (SRC,))
+    store.q("DELETE FROM copyjobs WHERE src=? AND media_key != 'NEW'", (SRC,))
     sync.copy_step(get)  # NEW is copied; the destination calls the new item "NEW" too (the fake)
     # Google lists the copy in DST under another checksum (its edited copy): it must not come back.
     with Storage(mirrors[DST]) as st:
         st.update([item("COPIED-IN", data=b"edited copy")])
-    sync.q("UPDATE copyjobs SET new_key='COPIED-IN' WHERE src=? AND media_key='NEW'", (SRC,))
-    sync.q("UPDATE mirrors SET last_run=0")
+    store.q("UPDATE copyjobs SET new_key='COPIED-IN' WHERE src=? AND media_key='NEW'", (SRC,))
+    store.q("UPDATE mirrors SET last_run=0")
     sync.mirror_step(get)
-    back = {k for (k,) in sync.q("SELECT media_key FROM copyjobs WHERE src=? AND dst=?", (DST, SRC))}
+    back = {k for (k,) in store.q("SELECT media_key FROM copyjobs WHERE src=? AND dst=?", (DST, SRC))}
     assert "COPIED-IN" not in back
     assert "THERE" not in back  # in both accounts already (same checksum as SHARED)
 
@@ -302,9 +303,9 @@ def test_both_ways_never_copies_a_copy_back(mirrors):
 def test_keep_in_sync_off_and_paused(mirrors):
     sync.mirror_set(SRC, DST, "both")
     assert sync.mirror_set(SRC, DST, "off") == {"mode": "off"}
-    assert sync.q("SELECT COUNT(*) FROM mirrors")[0][0] == 0
+    assert store.q("SELECT COUNT(*) FROM mirrors")[0][0] == 0
     sync.mirror_set(SRC, DST, "one")
-    sync.meta_set("copy_paused", "1")
+    store.meta_set("copy_paused", "1")
     _, get = mirror_clients(mirrors)
     assert not sync.mirror_step(get)  # nothing is compared while copying is paused
     with pytest.raises(ValueError):
@@ -333,14 +334,14 @@ def test_keep_in_sync_waits_when_google_is_down(mirrors):
     made[SRC].update_cache = down
     sync.mirror_step(get)
     info = sync.mirror_info(SRC, DST)
-    assert info["error"] and sync.q("SELECT COUNT(*) FROM copyjobs")[0][0] == 0
+    assert info["error"] and store.q("SELECT COUNT(*) FROM copyjobs")[0][0] == 0
     assert info["next_run"] - sync.time.time() < sync.MIRROR_EVERY / 2  # tried again sooner
 
 
 def test_removing_an_account_stops_keeping_it_in_sync(mirrors):
     sync.mirror_set(SRC, DST, "both")
     sync.remove_account(DST)
-    assert sync.q("SELECT COUNT(*) FROM mirrors")[0][0] == 0
+    assert store.q("SELECT COUNT(*) FROM mirrors")[0][0] == 0
 
 
 def test_mirror_api(mirrors, server):

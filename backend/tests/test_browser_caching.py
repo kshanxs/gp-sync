@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 import cache
+import store
 import sync
 
 
@@ -46,7 +47,7 @@ def test_thumbnails_stay_out_of_memory_without_redis(server, media):
 
 def test_file_list_has_file_time(media):
     sync.scan()
-    sync.q(
+    store.q(
         "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)",
         (str(media / "Photos" / "b.HEIC"), 200, 1700000000.5, "uploaded", 1),
     )
@@ -56,10 +57,10 @@ def test_file_list_has_file_time(media):
 
 def test_live_status_is_small(media):
     for _ in range(90):
-        sync.net["up"].append(123456.789123)
+        store.net["up"].append(123456.789123)
         sync.res["cpu"].append(3.14159265)
     for i in range(100):
-        sync.log_lines.append((i, "info", "line", None))
+        store.log_lines.append((i, "info", "line", None))
     s = json.loads(sync.status_body())
     assert all(isinstance(v, int) for v in s["net"]["up"])
     assert all(len(str(v)) <= 5 for v in s["resources"]["cpu"])
