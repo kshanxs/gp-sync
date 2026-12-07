@@ -11,6 +11,7 @@ import urllib.request
 from helpers import FAKE_AUTH
 
 import config
+import google_accounts
 import settings
 import sync
 
@@ -51,9 +52,9 @@ def test_excluded_folders_are_not_backed_up(media, monkeypatch):
 def test_any_folder_names_are_backed_up(media, monkeypatch):
     """An Immich library or any other folder: with no Photos/Videos folder, everything counts."""
     tops = ["Immich", "Phone"]
-    assert set(sync.folder_map(tops=tops).values()) == {"test@example.com"}
+    assert set(google_accounts.folder_map(tops=tops).values()) == {"test@example.com"}
     monkeypatch.setattr(config, "DEFAULT_FOLDERS", ("Phone",))
-    m = sync.folder_map(tops=tops)
+    m = google_accounts.folder_map(tops=tops)
     assert m["Phone"] == "test@example.com" and m["Immich"] == ""
 
 
@@ -134,7 +135,7 @@ def test_other_websites_cannot_change_anything(server, media):
     ):
         assert _post_from(server, "/api/auth", evil, {**form, **headers}) == 403
         assert _post_from(server, "/api/settings", '{"folders": {"Photos": ["x"]}}', headers) == 403
-    assert [a for a, _ in sync.accounts()] == ["test@example.com"]
+    assert [a for a, _ in google_accounts.accounts()] == ["test@example.com"]
     assert settings.get_settings()["folders"] in (None, {})
 
 

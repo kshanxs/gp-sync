@@ -13,6 +13,7 @@ from helpers import post
 from test_free_storage import item
 
 import config
+import google_accounts
 import settings
 import store
 import sync
@@ -142,7 +143,7 @@ def test_sent_after_the_library_was_read_is_not_judged(gone):
 
 
 def test_deleted_in_one_account_is_listed_with_the_accounts_that_still_have_it(gone):
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     sent(C, account=TWO, table="copies")
     everything_but(C)
     library(TWO, item("C2", data=DATA[C]))  # the second account still has c.mp4
@@ -207,7 +208,7 @@ def test_never_uploaded_again_by_any_sync(gone):
     sync.gone_check()
     assert store.q("SELECT account FROM gone_seen WHERE path=?", (str(config.MEDIA / C),)) == [(MAIN,)]
     store.q("DELETE FROM files WHERE path=?", (str(config.MEDIA / C),))  # even with no upload record
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     settings.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]}})  # a new account too
     todo = sync.scan()
     assert not [t for t in todo if t[0].endswith("c.mp4")]
@@ -252,7 +253,7 @@ def test_delete_removes_the_file_and_forgets_it(gone, server):
 
 
 def test_delete_in_the_other_accounts_too(gone, monkeypatch):
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     sent(C, account=TWO, table="copies")
     everything_but(C)
     library(TWO, item("C2", data=DATA[C]))
@@ -271,7 +272,7 @@ def test_delete_in_the_other_accounts_too(gone, monkeypatch):
 
 
 def test_a_google_error_leaves_the_file_here(gone):
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     sent(C, account=TWO, table="copies")
     everything_but(C)
     library(TWO, item("C2", data=DATA[C]))

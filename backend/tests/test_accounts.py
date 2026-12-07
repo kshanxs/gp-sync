@@ -6,6 +6,7 @@ import pytest
 from helpers import FakeClient
 
 import config
+import google_accounts
 import settings
 import store
 import sync
@@ -20,15 +21,15 @@ def auth_for(n):
 @pytest.fixture
 def two(media):
     store.q("DELETE FROM copies")
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     yield ["test@example.com", "two@example.com"]
     store.q("DELETE FROM copies")
 
 
 def test_folder_to_several_accounts(two):
     settings.update_settings({"folders": {"Photos": two, "Videos": ["test@example.com"]}})
-    assert sync.folder_targets()["Photos"] == two
-    assert sync.folder_map()["Photos"] == "test@example.com"  # the first is the main account
+    assert google_accounts.folder_targets()["Photos"] == two
+    assert google_accounts.folder_map()["Photos"] == "test@example.com"  # the first is the main account
     todo = sync.scan()
     main = [t for t in todo if len(t) == 4]
     copies = [t for t in todo if len(t) == 5]
@@ -65,7 +66,7 @@ def test_failed_copy_is_retried_alone(two):
 
 def test_old_single_account_settings_still_work(two):
     store.meta_set("settings", json.dumps({**settings.get_settings(), "folders": {"Photos": "two@example.com"}}))
-    assert sync.folder_targets()["Photos"] == ["two@example.com"]
+    assert google_accounts.folder_targets()["Photos"] == ["two@example.com"]
 
 
 def test_at_most_five_accounts(media):
@@ -73,10 +74,10 @@ def test_at_most_five_accounts(media):
         f.unlink()
     store.meta_set("account_order", "[]")
     for n in range(5):
-        assert sync.save_account(auth_for(n))
+        assert google_accounts.save_account(auth_for(n))
     with pytest.raises(ValueError, match="Up to 5"):
-        sync.save_account(auth_for(9))
-    assert sync.save_account(auth_for(0))  # replacing a login is always fine
+        google_accounts.save_account(auth_for(9))
+    assert google_accounts.save_account(auth_for(0))  # replacing a login is always fine
     settings.update_settings({"folders": {"Photos": [f"a{n}@example.com" for n in range(5)] + ["extra@example.com"]}})
     assert len(settings.get_settings()["folders"]["Photos"]) == 5
 

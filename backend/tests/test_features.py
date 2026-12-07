@@ -12,6 +12,7 @@ import pytest
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
+import google_accounts
 import settings
 import store
 import sync
@@ -29,7 +30,7 @@ def names(todo):
 def test_default_folders_are_photos_and_videos(media):
     (config.MEDIA / "Downloads").mkdir(exist_ok=True)
     (config.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
-    fmap = sync.folder_map()
+    fmap = google_accounts.folder_map()
     assert fmap["Photos"] == fmap["Videos"] == "test@example.com"
     assert fmap["Downloads"] == ""
     assert "movie.mp4" not in names(sync.scan())
@@ -46,15 +47,15 @@ def test_choose_folders(media):
 
 
 def test_second_account_gets_its_own_folder(media):
-    sync.save_account(OTHER_AUTH)
-    assert [a for a, _ in sync.accounts()] == ["test@example.com", "family@example.com"]
+    google_accounts.save_account(OTHER_AUTH)
+    assert [a for a, _ in google_accounts.accounts()] == ["test@example.com", "family@example.com"]
     settings.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
     by_account = {Path(p).name: acc for p, _, _, acc in sync.scan()}
     assert by_account == {"a.jpg": "test@example.com", "b.HEIC": "test@example.com", "c.mp4": "family@example.com"}
 
 
 def test_moving_a_folder_to_another_account_uploads_again(media):
-    sync.save_account(OTHER_AUTH)
+    google_accounts.save_account(OTHER_AUTH)
     todo = sync.scan()
     sync.upload_all(
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), todo, "test@example.com"
@@ -65,11 +66,11 @@ def test_moving_a_folder_to_another_account_uploads_again(media):
 
 
 def test_replacing_a_login_keeps_account_order(media):
-    sync.save_account(OTHER_AUTH)
-    sync.save_account(FAKE_AUTH.replace("Token=x", "Token=y"))
-    assert sync.accounts()[0][0] == "test@example.com"
-    assert sync.remove_account("family@example.com")
-    assert [a for a, _ in sync.accounts()] == ["test@example.com"]
+    google_accounts.save_account(OTHER_AUTH)
+    google_accounts.save_account(FAKE_AUTH.replace("Token=x", "Token=y"))
+    assert google_accounts.accounts()[0][0] == "test@example.com"
+    assert google_accounts.remove_account("family@example.com")
+    assert [a for a, _ in google_accounts.accounts()] == ["test@example.com"]
 
 
 def test_legacy_login_becomes_first_account(media):
@@ -77,8 +78,8 @@ def test_legacy_login_becomes_first_account(media):
         f.unlink()
     config.LEGACY_AUTH_FILE.write_text(FAKE_AUTH)
     store.q("INSERT OR REPLACE INTO files (path,size,mtime,status) VALUES ('/x/old.jpg',1,1,'uploaded')")
-    sync.migrate_accounts()
-    assert [a for a, _ in sync.accounts()] == ["test@example.com"]
+    google_accounts.migrate_accounts()
+    assert [a for a, _ in google_accounts.accounts()] == ["test@example.com"]
     assert store.q("SELECT account FROM files WHERE path='/x/old.jpg'") == [("test@example.com",)]
     config.LEGACY_AUTH_FILE.unlink()
 
@@ -89,7 +90,7 @@ def test_accounts_api(server, media):
     with urllib.request.urlopen(server + "/api/status") as r:
         assert json.load(r)["accounts"] == ["test@example.com", "family@example.com"]
     post(server + "/api/accounts/remove", json.dumps({"email": "family@example.com"}).encode())
-    assert [a for a, _ in sync.accounts()] == ["test@example.com"]
+    assert [a for a, _ in google_accounts.accounts()] == ["test@example.com"]
 
 
 def test_account_file_named_differently(server, media):
@@ -101,7 +102,7 @@ def test_account_file_named_differently(server, media):
     assert accs["family@example.com"]["login_saved"] > 0
     code, body = post(server + "/api/accounts/remove", json.dumps({"email": "family@example.com"}).encode())
     assert code == 200 and json.loads(body)["ok"] is True and not odd.exists()
-    assert [a for a, _ in sync.accounts()] == ["test@example.com"]
+    assert [a for a, _ in google_accounts.accounts()] == ["test@example.com"]
 
 
 # --- wave 1: schedule and speed limit

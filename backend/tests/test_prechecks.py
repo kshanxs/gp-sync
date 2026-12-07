@@ -7,6 +7,7 @@ import pytest
 from gpmc.db import Storage
 from test_free_storage import item
 
+import google_accounts
 import settings
 import store
 import sync
@@ -34,7 +35,7 @@ def two(media, tmp_path, monkeypatch):
     store.q("DELETE FROM copies")
     store.q("DELETE FROM prechecks")
     store.q("DELETE FROM hashes")
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     sync._library_db(TWO).parent.mkdir(parents=True)
     sync._library_db(MAIN).parent.mkdir(parents=True)
@@ -46,9 +47,9 @@ def two(media, tmp_path, monkeypatch):
 
 
 def add_two(folders):
-    before = sync.folder_targets()
+    before = google_accounts.folder_targets()
     settings.update_settings({"folders": folders})
-    return sync.queue_prechecks(before, sync.folder_targets())
+    return sync.queue_prechecks(before, google_accounts.folder_targets())
 
 
 def run(account, lib):

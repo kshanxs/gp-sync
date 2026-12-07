@@ -11,6 +11,7 @@ import pytest
 from helpers import FAKE_AUTH, post
 
 import config
+import google_accounts
 import media
 import settings
 import store
@@ -70,15 +71,15 @@ def test_upload_is_kept_when_the_known_copy_was_deleted(server, uploads):
 def test_new_login_replaces_one_saved_under_another_file_name(media):
     odd = config.ACCOUNTS_DIR / "renamed.auth"
     odd.write_text(OTHER_AUTH.replace("Token=x", "Token=old"))
-    assert sync.save_account(OTHER_AUTH.replace("Token=x", "Token=new")) == "family@example.com"
+    assert google_accounts.save_account(OTHER_AUTH.replace("Token=x", "Token=new")) == "family@example.com"
     assert not odd.exists()
-    assert dict(sync.accounts())["family@example.com"].endswith("Token=new")
+    assert dict(google_accounts.accounts())["family@example.com"].endswith("Token=new")
 
 
 def test_removed_account_has_no_login_warning(media):
-    sync.save_account(OTHER_AUTH)
+    google_accounts.save_account(OTHER_AUTH)
     store.state["login_failed"].add("family@example.com")
-    assert sync.remove_account("family@example.com")
+    assert google_accounts.remove_account("family@example.com")
     assert "family@example.com" not in store.state["login_failed"]
 
 

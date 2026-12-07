@@ -9,6 +9,7 @@ import requests
 from gpmc.db import Storage
 from test_free_storage import DATA, FakeClient, FakeResponse, b64, item
 
+import google_accounts
 import store
 import sync
 
@@ -26,7 +27,7 @@ class SkippingClient(FakeClient):
 
 @pytest.fixture
 def libs(tmp_path, monkeypatch, media):
-    sync.save_account(SECOND_AUTH)
+    google_accounts.save_account(SECOND_AUTH)
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(sync, "COPY_DIR", tmp_path / "copy")
     sync.copy_state.clear()
@@ -148,7 +149,7 @@ def test_copied_items_are_not_duplicates(libs):
 
 def test_removed_account_pauses_instead_of_failing(libs):
     sync.copy_start(SRC, DST, ["photo", "video"])
-    sync.remove_account(DST)
+    google_accounts.remove_account(DST)
     _, get = clients(libs)
     assert not sync.copy_step(get)
     r = store.q("SELECT state FROM copyjobs WHERE src=?", (SRC,))
@@ -340,7 +341,7 @@ def test_keep_in_sync_waits_when_google_is_down(mirrors):
 
 def test_removing_an_account_stops_keeping_it_in_sync(mirrors):
     sync.mirror_set(SRC, DST, "both")
-    sync.remove_account(DST)
+    google_accounts.remove_account(DST)
     assert store.q("SELECT COUNT(*) FROM mirrors")[0][0] == 0
 
 

@@ -10,6 +10,7 @@ import requests
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
+import google_accounts
 import store
 import sync
 
@@ -131,7 +132,7 @@ def test_auth_saved_privately(server):
     assert post(server + "/api/auth", b"auth=nonsense")[0] == 400
     code, _ = post(server + "/api/auth", b"auth=" + urllib.request.quote(" junk " + FAKE_AUTH).encode())
     assert code == 200
-    saved = sync._account_file("test@example.com")
+    saved = google_accounts._account_file("test@example.com")
     assert saved.read_text() == FAKE_AUTH
     assert oct(os.stat(saved).st_mode & 0o777) == "0o600"
     with urllib.request.urlopen(server + "/api/status") as r:

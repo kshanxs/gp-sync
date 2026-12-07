@@ -7,6 +7,7 @@ from helpers import FakeClient, post
 from test_accounts import SECOND
 
 import config
+import google_accounts
 import settings
 import store
 import sync
@@ -15,7 +16,7 @@ import sync
 @pytest.fixture
 def two(media):
     store.q("DELETE FROM copies")
-    sync.save_account(SECOND)
+    google_accounts.save_account(SECOND)
     yield ["test@example.com", "two@example.com"]
     for a in ("test@example.com", "two@example.com"):
         store.meta_set(f"uploads_paused:{a}", "0")

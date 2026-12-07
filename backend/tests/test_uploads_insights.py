@@ -12,6 +12,7 @@ import pytest
 from helpers import FakeClient, post
 
 import config
+import google_accounts
 import store
 import sync
 
@@ -250,7 +251,9 @@ def test_old_activity_is_relabelled():
 
 
 def test_diagnostics_have_no_logins(server, media):
-    sync.save_account("androidId=1&app=com.google.android.apps.photos&Email=d%40example.com&Token=SECRET-TOKEN")
+    google_accounts.save_account(
+        "androidId=1&app=com.google.android.apps.photos&Email=d%40example.com&Token=SECRET-TOKEN"
+    )
     store.log("Something to look at", "error")
     with urllib.request.urlopen(server + "/api/diagnostics?hours=2") as r:
         assert "attachment" in r.headers["Content-Disposition"]
