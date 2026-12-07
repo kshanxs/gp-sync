@@ -11,6 +11,7 @@ import pytest
 from helpers import post
 
 import config
+import phone_uploads
 import stats
 import store
 import sync
@@ -18,7 +19,7 @@ import sync
 
 @pytest.fixture
 def uploads(media, monkeypatch):
-    monkeypatch.setattr(sync, "_owned", lambda p: None)
+    monkeypatch.setattr(phone_uploads, "_owned", lambda p: None)
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     return config.UPLOAD_DIR
 

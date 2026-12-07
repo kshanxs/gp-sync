@@ -14,6 +14,7 @@ from helpers import FakeClient, post
 import config
 import google_accounts
 import metrics
+import phone_uploads
 import stats
 import store
 import sync
@@ -35,7 +36,7 @@ def send(server, name, data, mtime_ms=None):
 
 
 def test_upload_lands_in_month_folder(server, uploads, monkeypatch):
-    monkeypatch.setattr(sync, "_owned", lambda p: None)
+    monkeypatch.setattr(phone_uploads, "_owned", lambda p: None)
     when = 1_760_000_000_000  # 2025-10-09 UTC, in milliseconds like File.lastModified
     code, r = send(server, "IMG_1.jpg", b"photo-bytes", when)
     assert code == 200 and r["saved"] == "Photos/Uploads/2025/10/IMG_1.jpg"
@@ -80,7 +81,7 @@ def test_upload_needs_the_folder(server, media, monkeypatch, tmp_path):
 
 
 def test_uploaded_file_is_backed_up(server, uploads, monkeypatch):
-    monkeypatch.setattr(sync, "_owned", lambda p: None)
+    monkeypatch.setattr(phone_uploads, "_owned", lambda p: None)
     code, r = send(server, "phone.jpg", b"from-phone", 1_700_000_000_000)
     assert code == 200
     assert any(config.rel(p) == r["saved"] for p, *_ in sync.scan())

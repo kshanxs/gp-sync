@@ -12,6 +12,7 @@ from helpers import FAKE_AUTH
 
 import config
 import google_accounts
+import phone_uploads
 import settings
 import sync
 
@@ -105,12 +106,12 @@ def test_upload_folder_is_found_among_media_folders(media, monkeypatch, tmp_path
     inside = media / "Photos" / "Uploads"
     inside.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(config, "UPLOAD_DIR", inside)
-    assert sync.upload_folder_name() == "Photos/Uploads"
+    assert phone_uploads.upload_folder_name() == "Photos/Uploads"
     elsewhere = tmp_path / "Uploads"
     elsewhere.mkdir()
     monkeypatch.setattr(config, "UPLOAD_DIR", elsewhere)
-    assert sync.upload_folder_name() == ""  # not inside a backed-up folder
-    assert sync.upload_info()["synced"] is False
+    assert phone_uploads.upload_folder_name() == ""  # not inside a backed-up folder
+    assert phone_uploads.upload_info()["synced"] is False
 
 
 def _post_from(server, path, body, headers):

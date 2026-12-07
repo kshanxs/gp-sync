@@ -13,6 +13,7 @@ from helpers import FAKE_AUTH, post
 import config
 import google_accounts
 import media
+import phone_uploads
 import schedule
 import settings
 import store
@@ -24,7 +25,7 @@ OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
 @pytest.fixture
 def uploads(media, monkeypatch):
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(sync, "_owned", lambda p: None)
+    monkeypatch.setattr(phone_uploads, "_owned", lambda p: None)
     return config.UPLOAD_DIR
 
 
@@ -46,12 +47,12 @@ def test_next_window_opens_on_the_local_hour(tz):
 
 
 def test_last_piece_cannot_switch_to_another_file_type(uploads):
-    first = sync.receive_chunk(io.BytesIO(b"abcd"), 4, "upload-id-1", 0, 8, "photo.jpg")
+    first = phone_uploads.receive_chunk(io.BytesIO(b"abcd"), 4, "upload-id-1", 0, 8, "photo.jpg")
     assert first == (200, {"ok": True, "offset": 4})
-    code, result = sync.receive_chunk(io.BytesIO(b"efgh"), 4, "upload-id-1", 4, 8, "page.html")
+    code, result = phone_uploads.receive_chunk(io.BytesIO(b"efgh"), 4, "upload-id-1", 4, 8, "page.html")
     assert code == 400 and "photos and videos" in result["error"]
     assert not list(uploads.rglob("page.html"))
-    code, result = sync.receive_chunk(io.BytesIO(b"efgh"), 4, "upload-id-1", 4, 8, "photo.jpg")
+    code, result = phone_uploads.receive_chunk(io.BytesIO(b"efgh"), 4, "upload-id-1", 4, 8, "photo.jpg")
     assert code == 200 and result["saved"].endswith("photo.jpg")
 
 

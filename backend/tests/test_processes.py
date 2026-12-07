@@ -4,8 +4,8 @@ import time
 
 import config
 import metrics
+import phone_uploads
 import store
-import sync
 
 
 def test_each_process_has_its_own_days_hours_and_weekdays(clean_stats):
@@ -32,7 +32,7 @@ def test_each_process_has_its_own_days_hours_and_weekdays(clean_stats):
 
 
 def test_backend_has_its_own_version():
-    assert config.BACKEND_VERSION and sync.about()["backend_version"] == config.BACKEND_VERSION
+    assert config.BACKEND_VERSION and phone_uploads.about()["backend_version"] == config.BACKEND_VERSION
 
 
 def test_every_upload_counts_with_what_sent_it(clean_stats):
