@@ -9,6 +9,7 @@ from test_accounts import SECOND
 import config
 import google_accounts
 import live_photos
+import pausing
 import settings
 import store
 import sync
@@ -44,20 +45,20 @@ def test_pause_lets_the_file_under_way_finish(media):
 
 def test_pause_one_account_then_all(two):
     a, b = two
-    sync.set_uploads_paused(a, True)
+    pausing.set_uploads_paused(a, True)
     assert live_photos.uploads_paused(a) and not live_photos.uploads_paused(b) and not config.PAUSE_FILE.exists()
-    assert sync.paused_upload_accounts() == [a]
-    sync.set_uploads_paused(b, True)  # every account paused: the same as Pause all
+    assert pausing.paused_upload_accounts() == [a]
+    pausing.set_uploads_paused(b, True)  # every account paused: the same as Pause all
     assert config.PAUSE_FILE.exists() and store.meta_get(f"uploads_paused:{a}") == "0"
-    sync.set_uploads_paused(a, False)  # resume one while all are paused: the other stays paused
-    assert not config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [b]
-    sync.pause_uploads(False)  # Resume all
-    assert sync.paused_upload_accounts() == []
+    pausing.set_uploads_paused(a, False)  # resume one while all are paused: the other stays paused
+    assert not config.PAUSE_FILE.exists() and pausing.paused_upload_accounts() == [b]
+    pausing.pause_uploads(False)  # Resume all
+    assert pausing.paused_upload_accounts() == []
 
 
 def test_paused_account_waits_while_the_other_uploads(two, monkeypatch):
     settings.update_settings({"folders": {"Photos": two}})
-    sync.set_uploads_paused("two@example.com", True)
+    pausing.set_uploads_paused("two@example.com", True)
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"})
     monkeypatch.setattr(sync, "_reclaim_client", lambda account: client)
     sync.run_round()
@@ -74,17 +75,17 @@ def test_pause_api_per_account_and_all(two, server):
     assert status["paused_accounts"] == [b] and not status["paused"]
     assert post(server + "/api/pause", json.dumps({"account": "who@x.com", "paused": True}).encode())[0] == 404
     post(server + "/api/pause")  # Pause all
-    assert config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [a, b]
+    assert config.PAUSE_FILE.exists() and pausing.paused_upload_accounts() == [a, b]
     post(server + "/api/pause")  # Resume all clears the per-account pause too
-    assert not config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == []
+    assert not config.PAUSE_FILE.exists() and pausing.paused_upload_accounts() == []
 
 
 def test_pause_everything_resumes_paused_accounts(two):
-    sync.set_uploads_paused("two@example.com", True)
-    sync.pause_all(True)
+    pausing.set_uploads_paused("two@example.com", True)
+    pausing.pause_all(True)
     assert config.PAUSE_FILE.exists()
-    sync.pause_all(False)
-    assert sync.paused_upload_accounts() == []
+    pausing.pause_all(False)
+    assert pausing.paused_upload_accounts() == []
 
 
 def test_pause_one_job_in_every_account(two, server):
@@ -94,10 +95,10 @@ def test_pause_one_job_in_every_account(two, server):
         assert code == 200 and json.loads(body)["jobs_paused"][job]
         assert store.meta_get(f"{key}:{a}") == store.meta_get(f"{key}:{b}") == "1"
         post(server + "/api/jobs/pause", json.dumps({"job": job, "paused": False}).encode())
-        assert not sync.jobs_paused()[job]
+        assert not pausing.jobs_paused()[job]
     post(server + "/api/jobs/pause", json.dumps({"job": "uploads", "paused": True}).encode())
     assert config.PAUSE_FILE.exists() and json.loads(sync.status_body())["jobs_paused"]["uploads"]
     post(server + "/api/jobs/pause", json.dumps({"job": "copied", "paused": True}).encode())
     assert store.meta_get("copy_paused") == "1"
-    sync.pause_job("copied", False)
+    pausing.pause_job("copied", False)
     assert post(server + "/api/jobs/pause", json.dumps({"job": "nope"}).encode())[0] == 400

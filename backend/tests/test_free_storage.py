@@ -14,6 +14,7 @@ import config
 import downloads
 import google_library
 import live_photos
+import pausing
 import reclaim
 import settings
 import stats
@@ -595,13 +596,13 @@ def test_pause_everything_sets_each_jobs_pause(library):
     reclaim.reclaim_queue(ACC, ["BIG"])
     config.PAUSE_FILE.touch()
     try:
-        assert not sync.all_paused()
-        sync.pause_all(True)
-        assert sync.all_paused() and reclaim.reclaim_paused(ACC) and store.meta_get("copy_paused") == "1"
+        assert not pausing.all_paused()
+        pausing.pause_all(True)
+        assert pausing.all_paused() and reclaim.reclaim_paused(ACC) and store.meta_get("copy_paused") == "1"
         assert not step(FakeClient(library, {b64(DATA)}))
         assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
     finally:
-        sync.pause_all(False)
+        pausing.pause_all(False)
     assert not config.PAUSE_FILE.exists() and not reclaim.reclaim_paused(ACC)
     assert step(FakeClient(library, {b64(DATA)}))
 
@@ -610,12 +611,12 @@ def test_pause_from_1_5_8_is_kept_per_job(library):
     store.q("DELETE FROM meta WHERE k='pause_split'")
     config.PAUSE_FILE.touch()
     try:
-        sync.split_pause()
+        pausing.split_pause()
         assert reclaim.reclaim_paused(ACC) and store.meta_get("copy_paused") == "1"
     finally:
-        sync.pause_all(False)
+        pausing.pause_all(False)
     config.PAUSE_FILE.touch()
-    sync.split_pause()  # only once
+    pausing.split_pause()  # only once
     assert not reclaim.reclaim_paused(ACC)
     config.PAUSE_FILE.unlink()
 

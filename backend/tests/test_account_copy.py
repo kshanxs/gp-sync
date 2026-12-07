@@ -11,6 +11,7 @@ from test_free_storage import DATA, FakeClient, FakeResponse, b64, item
 
 import google_accounts
 import google_library
+import pausing
 import reclaim
 import store
 import sync
@@ -318,12 +319,12 @@ def test_keep_in_sync_off_and_paused(mirrors):
 def test_pause_everything_holds_copies_and_keep_in_sync(mirrors):
     reclaim.mirror_set(SRC, DST, "one")
     _, get = mirror_clients(mirrors)
-    sync.pause_all(True)
+    pausing.pause_all(True)
     try:
         assert not reclaim.mirror_step(get)
         assert not reclaim.copy_step(get)
     finally:
-        sync.pause_all(False)
+        pausing.pause_all(False)
     assert reclaim.mirror_step(get)
 
 
