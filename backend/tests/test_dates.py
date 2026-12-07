@@ -17,6 +17,7 @@ from gpmc.db import Storage
 from gpmc.models import MediaItem
 from helpers import post
 
+import albums
 import config
 import google_library
 import media
@@ -262,7 +263,7 @@ def test_album_adds_new_files_after_older_ones_got_a_date(dates):
 
 def library_item(sha1hex, when, **kw):
     return MediaItem(
-        media_key="OLD", file_name="x.jpg", dedup_key=sync._b64_hash(bytes.fromhex(sha1hex)), is_canonical=True,
+        media_key="OLD", file_name="x.jpg", dedup_key=albums._b64_hash(bytes.fromhex(sha1hex)), is_canonical=True,
         type=1, caption=kw.pop("caption", None), collection_id="", size_bytes=1, quota_charged_bytes=0,
         origin="self", content_version=1, utc_timestamp=when * 1000, server_creation_timestamp=0, **kw,
     )  # fmt: skip
@@ -305,11 +306,11 @@ def test_fix_round_trip(dates):
     store.meta_set(f"dates_paused:{ACC}", "0")
     # One step: Google's copy goes (Trash, then out of it) and the file is uploaded with the right date.
     assert sync.datefix_step(lambda a: client)
-    dedup = sync._b64_hash(bytes.fromhex(sha1hex))
+    dedup = albums._b64_hash(bytes.fromhex(sha1hex))
     assert client.api.calls[:2] == [("trash", [dedup]), ("delete", [dedup])]
     assert client.api.sent == [1_700_000_000]
-    assert ("favorite", sync._b64_hash(bytes.fromhex(sha1hex)), True) in client.api.calls
-    assert ("caption", sync._b64_hash(bytes.fromhex(sha1hex)), "Shimla") in client.api.calls
+    assert ("favorite", albums._b64_hash(bytes.fromhex(sha1hex)), True) in client.api.calls
+    assert ("caption", albums._b64_hash(bytes.fromhex(sha1hex)), "Shimla") in client.api.calls
     assert store.q("SELECT media_key, status FROM files WHERE path=?", (str(late),)) == [("KEY1", "uploaded")]
     assert store.sq("SELECT fix, sent FROM media_dates WHERE path=?", (str(late),)) == [("done", 1_700_000_000)]
     fixed = next(i for i in sync.dates_report(ACC)["items"] if i["name"] == "Photos/b/late.jpg")

@@ -12,6 +12,7 @@ from gpmc.db import Storage
 from helpers import post
 from test_free_storage import item
 
+import albums
 import config
 import google_accounts
 import google_library
@@ -26,7 +27,7 @@ DATA = {A: b"x" * 100, B: b"y" * 200, C: b"z" * 300}
 
 
 def dedup(name):
-    return sync._b64_hash(hashlib.sha1(DATA[name]).digest())
+    return albums._b64_hash(hashlib.sha1(DATA[name]).digest())
 
 
 def sent(name, account=MAIN, key=None, when=1000.0, table="files"):
@@ -336,10 +337,10 @@ def test_report_status_and_refresh(gone, server):
     assert report["in_google"] == 0 and report["writable"] == 2 and set(report["read"]) == {MAIN}
     assert not any(k.startswith("_") for k in report["items"][0])
     assert json.loads(sync.status_body())["gone"] == 2
-    sync._refresh_requests.clear()
+    albums._refresh_requests.clear()
     status, _ = post(server + "/api/gone/refresh", b"{}")
-    assert status == 200 and list(sync._refresh_requests) == [MAIN]
-    sync._refresh_requests.clear()
+    assert status == 200 and list(albums._refresh_requests) == [MAIN]
+    albums._refresh_requests.clear()
 
 
 def test_library_read_again_every_few_hours(gone):

@@ -14,6 +14,7 @@ from gpmc.models import MediaItem
 from helpers import post
 from test_dates import ACC, DAY, GpmcLike
 
+import albums
 import config
 import google_library
 import metrics
@@ -65,7 +66,7 @@ def sha(data):
 
 def item(key, data, when, kind=1, w=90, h=160, **kw):
     return MediaItem(
-        media_key=key, file_name=f"{key}.jpg", dedup_key=sync._b64_hash(hashlib.sha1(data).digest()),
+        media_key=key, file_name=f"{key}.jpg", dedup_key=albums._b64_hash(hashlib.sha1(data).digest()),
         is_canonical=True, type=kind, caption=kw.pop("caption", None), collection_id="", size_bytes=len(data),
         quota_charged_bytes=0, origin="self", content_version=1, utc_timestamp=int(when * 1000),
         server_creation_timestamp=0, width=w, height=h, **kw,
@@ -398,16 +399,16 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     run(sync.snapchat_step, client)
 
     for gone in (roll_b, dup_a, dup_b):
-        d = sync._b64_hash(hashlib.sha1(gone).digest())
+        d = albums._b64_hash(hashlib.sha1(gone).digest())
         assert ("trash", [d]) in client.api.calls and ("delete", [d]) in client.api.calls
     # A copy deleted from Google is kept on this server first, unless the memory here is certainly the
     # same picture (KA2: all but identical) or the same file is here (KB: the camera-roll copy). The
     # less certain KB2 is downloaded.
     assert kept == ["KB2"]
     assert {n for (n,) in store.q("SELECT name FROM downloads")} == {"KB2.jpg"}
-    assert ("favorite", sync._b64_hash(hashlib.sha1(picture(1, quality=50)).digest()), True) in client.api.calls
+    assert ("favorite", albums._b64_hash(hashlib.sha1(picture(1, quality=50)).digest()), True) in client.api.calls
     assert sorted(client.api.sent) == [T + DAY, T + 2 * DAY, T + 3 * DAY]  # each memory's own moment
-    new_b = sync._b64_hash(hashlib.sha1(moved_mem).digest())
+    new_b = albums._b64_hash(hashlib.sha1(moved_mem).digest())
     assert ("favorite", new_b, True) in client.api.calls and ("caption", new_b, "Goa") in client.api.calls
     ((name, keys),) = client.api.albums.values()
     assert name == "Snapchat" and {"KA", "KE"} <= set(keys) and len(keys) == 5
@@ -587,7 +588,7 @@ def test_fix_dates_uses_every_memory_a_file_here_is_a_copy_of(media):
     memory("m1", T + 1)
     copy("m1", "same_moment", 0, local="/media/roll.jpg")  # Google keeps the camera-roll save
     memory("m2", T + 2)
-    copy("m2", "looks_same", 10, dedup=sync._b64_hash(bytes.fromhex(h["kept"])))
+    copy("m2", "looks_same", 10, dedup=albums._b64_hash(bytes.fromhex(h["kept"])))
     memory("m3", T + 3)
     copy("m3", "looks_same", 35, local="/media/loose.jpg")  # too loose to date by
     memory("m4", T + 4, sha1=h["same"])

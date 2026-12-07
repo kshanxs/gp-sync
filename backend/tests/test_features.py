@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
+import albums
 import config
 import google_accounts
 import metrics
@@ -193,7 +194,7 @@ def test_settings_api(server, media):
     ],
 )
 def test_album_name(name, mode, album):
-    assert sync.album_name(str(config.MEDIA / name), mode) == album
+    assert albums.album_name(str(config.MEDIA / name), mode) == album
 
 
 class FakeApi:
@@ -216,10 +217,10 @@ def test_albums_are_created_once_then_reused(media):
     settings.update_settings({"albums": "top"})
     sync.upload_all(client, sync.scan())
     assert ("create", "trip", ["media-key"]) in client.api.calls
-    sync.flush_albums(client, "test@example.com", {"trip": ["k2"]})
+    albums.flush_albums(client, "test@example.com", {"trip": ["k2"]})
     assert client.api.calls[-1] == ("add", "album-trip", ["k2"])
     client.api.fail_add = True  # deleted in Google Photos: a new album is made
-    sync.flush_albums(client, "test@example.com", {"trip": ["k3"]})
+    albums.flush_albums(client, "test@example.com", {"trip": ["k3"]})
     assert client.api.calls[-1] == ("create", "trip", ["k3"])
 
 

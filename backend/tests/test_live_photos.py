@@ -13,6 +13,7 @@ from gpmc.models import MediaItem
 from helpers import FakeClient
 from PIL import Image
 
+import albums
 import google_library
 import livephoto
 import store
@@ -253,7 +254,7 @@ def test_a_pair_that_cannot_be_joined_goes_up_as_two_files(iphone, monkeypatch):
 
 
 def b64(data):
-    return sync._b64_hash(hashlib.sha1(data).digest())
+    return albums._b64_hash(hashlib.sha1(data).digest())
 
 
 def gitem(key, dedup, motion=False, **kw):
@@ -297,7 +298,7 @@ class FixClient:
         self.sent = []
 
     def _upload_file(self, path, digest, bar, force_upload, use_quota, saver, progress_callback=None):
-        self.sent.append((path.name, sync._b64_hash(digest), use_quota))
+        self.sent.append((path.name, albums._b64_hash(digest), use_quota))
         return {str(path): "NEW"}
 
 
@@ -341,7 +342,7 @@ def separate(iphone, tmp_path, monkeypatch):
                   gitem("OLDMOV", b64(mov.read_bytes()), type=2)])  # fmt: skip
     store.meta_set(f"library_refreshed:{ACC}", str(now))
     sync._live_refresh_at.clear()
-    sync._refresh_requests.clear()
+    albums._refresh_requests.clear()
     return still, mov, db
 
 
@@ -361,7 +362,7 @@ def test_pairs_sent_before_become_motion_photos(separate):
     )
     # Nothing is deleted until Google's library shows the new item as a motion photo.
     sync.live_fix_step(ACC, lambda a: client)
-    assert client.api.calls == [] and ACC in sync._refresh_requests
+    assert client.api.calls == [] and ACC in albums._refresh_requests
     with Storage(db) as s:
         s.update([gitem("NEW", dedup, motion=False)])
     store.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
@@ -680,7 +681,7 @@ class RedateApi(FixApi):
         self.google = google  # dedup keys Google has
 
     def find_remote_media_by_hash(self, digest):
-        return "NEW" if sync._b64_hash(digest) in self.google else None
+        return "NEW" if albums._b64_hash(digest) in self.google else None
 
     def delete_remote_media_permanently(self, dedups):
         self.calls.append(("delete", list(dedups)))

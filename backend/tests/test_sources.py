@@ -14,6 +14,7 @@ from helpers import post
 from test_dates import ACC, DAY, GpmcLike, jpeg, library_item, put, upload
 from test_dates import dates as dates  # the fixture
 
+import albums
 import config
 import google_library
 import provenance
@@ -272,7 +273,7 @@ def test_nothing_in_google_until_asked_then_album_caption_archive(src):
     assert not [c for c in client.api.calls if c[0] == "caption"]
 
     sha = hashlib.sha1(snap.read_bytes()).hexdigest()
-    dedup = sync._b64_hash(bytes.fromhex(sha))
+    dedup = albums._b64_hash(bytes.fromhex(sha))
     db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
@@ -394,18 +395,18 @@ def test_one_missing_item_doesnt_block_the_album(src):
         api = PickyApi({"K0", "K1", "K2", "K4", "NEW3"})
 
     store.q("DELETE FROM albums")
-    sync._album_refused.clear()
+    albums._album_refused.clear()
     store.meta_set(f"library_refreshed:{ACC}", "0")  # no library list read yet
     items = [(f"/media/p{i}.jpg", f"K{i}") for i in range(5)]
-    added, left_out, ok = sync.album_add(Client(), ACC, "Snapchat", items)
+    added, left_out, ok = albums.album_add(Client(), ACC, "Snapchat", items)
     assert ok and sorted(added) == ["/media/p0.jpg", "/media/p1.jpg", "/media/p2.jpg", "/media/p4.jpg"]
     assert left_out == ["/media/p3.jpg"]
     assert sorted(Client.api.albums["ALB"][1]) == ["K0", "K1", "K2", "K4"]
     # Refused items wait instead of failing every round.
-    assert sync.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")]) == ([], [], True)
+    assert albums.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")]) == ([], [], True)
 
     # With the library read, a replaced item is found under its current key.
-    sync._album_refused.clear()
+    albums._album_refused.clear()
     data = b"replaced photo"
     sha = hashlib.sha1(data).hexdigest()
     store.q("INSERT OR REPLACE INTO files (path, status, account, sha1, media_key, updated) VALUES (?,?,?,?,?,?)",
@@ -417,6 +418,6 @@ def test_one_missing_item_doesnt_block_the_album(src):
     with Storage(db) as st:
         st.update([item])
     store.meta_set(f"library_refreshed:{ACC}", "100")
-    added, left_out, ok = sync.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")])
+    added, left_out, ok = albums.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")])
     assert added == ["/media/p3.jpg"] and "NEW3" in Client.api.albums["ALB"][1]
     assert store.q("SELECT media_key FROM files WHERE path='/media/p3.jpg'") == [("NEW3",)]

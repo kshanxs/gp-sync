@@ -9,6 +9,7 @@ import pytest
 from gpmc.db import Storage
 from gpmc.models import MediaItem
 
+import albums
 import config
 import google_library
 import settings
@@ -21,7 +22,7 @@ DATA = b"original photo bytes" * 1000
 
 
 def b64(data):
-    return sync._b64_hash(hashlib.sha1(data).digest())
+    return albums._b64_hash(hashlib.sha1(data).digest())
 
 
 def item(key, data=DATA, quota=None, **kw):
@@ -66,7 +67,7 @@ class FakeApi:
         return {"1": {"5": {"2": {"6": f"https://video-downloads.googleusercontent.com/{key}"}}}}
 
     def find_remote_media_by_hash(self, digest):
-        return "OLD" if sync._b64_hash(digest) in self.google else None
+        return "OLD" if albums._b64_hash(digest) in self.google else None
 
     def move_remote_media_to_trash(self, dedups):
         self.calls.append(("trash", list(dedups)))
@@ -882,7 +883,7 @@ class KeyedApi(FakeApi):
         self.keys = keys  # dedup key -> media key
 
     def find_remote_media_by_hash(self, digest):
-        d = sync._b64_hash(digest)
+        d = albums._b64_hash(digest)
         return self.keys.get(d) if d in self.google else None
 
 
