@@ -21,6 +21,7 @@ import live_photos
 import settings
 import store
 import sync
+import uploader
 
 MAIN, TWO = "test@example.com", "two@example.com"
 SECOND = "androidId=abc&app=com.google.android.apps.photos&Email=two%40example.com&lang=en_US&Token=y"
@@ -216,7 +217,7 @@ def test_never_uploaded_again_by_any_sync(gone):
     store.q("DELETE FROM files WHERE path=?", (str(config.MEDIA / C),))  # even with no upload record
     google_accounts.save_account(SECOND)
     settings.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]}})  # a new account too
-    todo = sync.scan()
+    todo = uploader.scan()
     assert not [t for t in todo if t[0].endswith("c.mp4")]
     assert store.state["folders"]["Videos"]["synced_files"] == 1
 
@@ -327,7 +328,7 @@ def test_keep_hides_it_still_never_uploads_and_can_be_undone(gone, server):
     with urllib.request.urlopen(server + "/api/gone") as r:
         report = json.loads(r.read())
     assert report["total"] == 0 and report["kept"] == 1
-    assert not [t for t in sync.scan() if t[0].endswith("c.mp4")]
+    assert not [t for t in uploader.scan() if t[0].endswith("c.mp4")]
     post(server + "/api/gone/keep", json.dumps({"all": True, "keep": False}).encode())
     assert names() == [C]
 

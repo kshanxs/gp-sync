@@ -24,6 +24,7 @@ import snap_memories
 import snapchat
 import store
 import sync
+import uploader
 
 T = 1_700_000_000  # the moment of the first memory
 
@@ -290,7 +291,7 @@ def test_google_saying_slow_down_pauses_and_keeps_what_came(snaps):
 
     client = Google()
     client.api.get_thumbnail = thumb
-    sync.scan()
+    uploader.scan()
     for _ in range(5):
         snap_memories.snapchat_match_step(ACC, lambda _a: client)
     track = snap_memories.snapchat_state[ACC]
@@ -363,7 +364,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
 
     monkeypatch.setattr(snap_memories, "_download", download)
 
-    todo = {p for p, *_ in sync.scan()}
+    todo = {p for p, *_ in uploader.scan()}
     snap_files = {str(config.MEDIA / "Photos/Snapchat" / e[0]) for e in entries}
     assert not todo & snap_files  # memories never go up as they are
     assert str(local_d) in todo  # not known as a copy yet
@@ -392,7 +393,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     assert by["Photos/Snapchat/2023/d.jpg"]["local"] == "Photos/iPhone/roll_d.jpg"
 
     # The copy of d here is left alone now (the memory takes its place), and it gets d's date.
-    assert str(local_d) not in {p for p, *_ in sync.scan()}
+    assert str(local_d) not in {p for p, *_ in uploader.scan()}
     assert date_fixes.best_date(str(local_d), len(roll_d), T + 400 * DAY, sha(roll_d))[1] == "snapchat"
 
     # The API starts it; the step does it.
@@ -418,7 +419,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     assert all(v["done"] == v["total"] for v in r["counts"].values())
     assert r["duplicates"] == {"total": 3, "deleted": 3}
     # Backed up: nothing goes up again, not the memories nor the copies they stand in for.
-    assert not {p for p, *_ in sync.scan()} & (snap_files | {str(local_b), str(local_d)})
+    assert not {p for p, *_ in uploader.scan()} & (snap_files | {str(local_b), str(local_d)})
     files = dict(store.q("SELECT path, status FROM files"))
     assert files[str(local_d)] == "exists" and files[str(config.MEDIA / "Photos/Snapchat/2023/a.jpg")] == "exists"
     # The page's list comes from the API.
@@ -435,7 +436,7 @@ def test_skip_and_pause(snaps, server):
                                   "width": 90, "height": 160}])  # fmt: skip
     library(item("KX", picture(9), T + 5 * DAY))
     client = Google(thumbs={"KX": picture(9)})
-    sync.scan()
+    uploader.scan()
     run(snap_memories.snapchat_match_step, client)
     assert snap_memories.snapchat_report(ACC)["counts"]["upload"]["total"] == 1
     # Replace needs a copy in Google: refused for this one.
@@ -457,13 +458,13 @@ def test_a_changed_list_is_read_again_and_gone_files_leave(snaps):
     put("Photos/Snapchat/a.jpg", a, T)
     entry = {"kind": "photo", "taken": T, "width": 90, "height": 160}
     manifest("Photos/Snapchat", [{**entry, "file": "a.jpg", "id": "a", "sha1": sha(a)}])
-    sync.scan()
+    uploader.scan()
     assert snap_memories._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/a.jpg")}
     put("Photos/Snapchat/b.jpg", b, T)
     (config.MEDIA / "Photos/Snapchat/a.jpg").unlink()
     manifest("Photos/Snapchat", [{**entry, "file": "b.jpg", "id": "b", "sha1": sha(b)}])
     os.utime(config.MEDIA / "Photos/Snapchat" / snapchat.MANIFEST, (T + 5, T + 5))  # a new modified time
-    sync.scan()
+    uploader.scan()
     assert snap_memories._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/b.jpg")}
 
 
@@ -472,7 +473,7 @@ def test_video_thumbnail_comes_from_its_poster(snaps):
     put("Photos/Snapchat/.posters/v.jpg", picture(1))
     manifest("Photos/Snapchat", [{"file": "v.mp4", "id": "v", "kind": "video", "taken": T, "sha1": "",
                                   "poster": ".posters/v.jpg"}])  # fmt: skip
-    sync.scan()
+    uploader.scan()
     thumb = sync.thumbnail("Photos/Snapchat/v.mp4")
     assert thumb and thumb.exists()
 
@@ -486,18 +487,18 @@ def test_nothing_in_an_export_folder_goes_up_until_it_is_listed(snaps):
     put("Photos/trip/c.jpg", other, T)
     manifest("Photos/Memories", [{"file": "a.jpg", "id": "a", "kind": "photo", "taken": T, "sha1": sha(listed)}])
     (config.MEDIA / "Photos/Memories" / snapchat.RUNNING).write_text("123")
-    todo = {config.rel(p) for p, *_ in sync.scan()}
+    todo = {config.rel(p) for p, *_ in uploader.scan()}
     assert todo == {"Photos/trip/c.jpg"}
     assert store.state["snap_exporting"] == ["Photos/Memories"] and store.state["snap_held"] == 1
     # Done: the marker goes, and b is still held until the list names it.
     (config.MEDIA / "Photos/Memories" / snapchat.RUNNING).unlink()
-    assert {config.rel(p) for p, *_ in sync.scan()} == {"Photos/trip/c.jpg"}
+    assert {config.rel(p) for p, *_ in uploader.scan()} == {"Photos/trip/c.jpg"}
     r = snap_memories.snapchat_report(ACC)
     assert r["held"] == 1 and r["exporting"] == []
     # A folder the script is only starting on (no list yet) is held too.
     put("Videos/Snap/x.mp4", b"\0\0\0\x18ftypmp42 v", T)
     (config.MEDIA / "Videos/Snap" / snapchat.RUNNING).write_text("1")
-    assert "Videos/Snap/x.mp4" not in {config.rel(p) for p, *_ in sync.scan()}
+    assert "Videos/Snap/x.mp4" not in {config.rel(p) for p, *_ in uploader.scan()}
 
 
 def test_quick_album_work_never_waits_behind_slow_work(snaps, monkeypatch):
@@ -515,7 +516,7 @@ def test_quick_album_work_never_waits_behind_slow_work(snaps, monkeypatch):
     manifest("Photos/Snapchat", entries)
     library(*items)
     client = Google(google={hashlib.sha1(dup).digest()}, thumbs={"DUP": dup})
-    sync.scan()
+    uploader.scan()
     run(snap_memories.snapchat_match_step, client)
     assert snap_memories.snapchat_report(ACC)["duplicates"]["total"] == 1
     snap_memories.snapchat_start(ACC, ["album"])
@@ -553,7 +554,7 @@ def test_uploads_run_side_by_side_like_a_backup(snaps):
         return upload(*a, **kw)
 
     client._upload_file = slow_upload
-    sync.scan()
+    uploader.scan()
     run(snap_memories.snapchat_match_step, client)
     assert snap_memories.snapchat_report(ACC)["counts"]["upload"]["total"] == 6
     snap_memories.snapchat_start(ACC, ["upload"])

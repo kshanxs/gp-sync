@@ -9,6 +9,7 @@ import cache
 import metrics
 import store
 import sync
+import uploader
 
 
 def get(server, path, headers=None):
@@ -47,7 +48,7 @@ def test_thumbnails_stay_out_of_memory_without_redis(server, media):
 
 
 def test_file_list_has_file_time(media):
-    sync.scan()
+    uploader.scan()
     store.q(
         "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)",
         (str(media / "Photos" / "b.HEIC"), 200, 1700000000.5, "uploaded", 1),

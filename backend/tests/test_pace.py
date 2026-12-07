@@ -11,7 +11,7 @@ import google_accounts
 import pace
 import settings
 import store
-import sync
+import uploader
 
 MB = 1024**2
 
@@ -135,7 +135,7 @@ def test_dynamic_upload_slows_down_instead_of_stopping(media):
     settings.update_settings({"upload_workers": 0})
     acc = google_accounts.accounts()[0][0]
     pace.get(acc, "upload").limit = 6
-    sync.upload_all(Busy(outcomes), sync.scan())
+    uploader.upload_all(Busy(outcomes), uploader.scan())
     statuses = dict(store.q("SELECT path, status FROM files"))
     assert sorted(statuses.values()) == ["uploaded"] * 3 and tried.count("a.jpg") == 2
     assert pace.get(acc, "upload").limit == 3
@@ -143,5 +143,5 @@ def test_dynamic_upload_slows_down_instead_of_stopping(media):
     store.q("DELETE FROM files")
     tried.clear()
     settings.update_settings({"upload_workers": 1})
-    sync.upload_all(Busy(outcomes), sync.scan())
+    uploader.upload_all(Busy(outcomes), uploader.scan())
     assert tried.count("a.jpg") == 1 and "Google is busy" in store.state["error"]

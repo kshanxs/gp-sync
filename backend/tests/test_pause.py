@@ -13,6 +13,7 @@ import pausing
 import settings
 import store
 import sync
+import uploader
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def two(media):
 
 def test_pause_lets_the_file_under_way_finish(media):
     """Pausing waits for the file being sent: it finishes and is saved, then no new file starts."""
-    todo = sync.scan()
+    todo = uploader.scan()
     started = []
 
     class PauseMidFile(FakeClient):
@@ -37,7 +38,7 @@ def test_pause_lets_the_file_under_way_finish(media):
             config.PAUSE_FILE.touch()  # the user taps Pause while this file is sending
             return super()._upload_file(file_path, *a, **k)
 
-    sync.upload_all(PauseMidFile({p.rsplit("/", 1)[-1]: "uploading" for p, *_ in todo}), todo)
+    uploader.upload_all(PauseMidFile({p.rsplit("/", 1)[-1]: "uploading" for p, *_ in todo}), todo)
     assert len(started) == 1  # nothing new started after the pause
     assert store.q("SELECT path FROM files WHERE status='uploaded'") == [(todo[0][0],)]  # it finished
     assert store.state["done"] == 1
@@ -60,8 +61,8 @@ def test_paused_account_waits_while_the_other_uploads(two, monkeypatch):
     settings.update_settings({"folders": {"Photos": two}})
     pausing.set_uploads_paused("two@example.com", True)
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"})
-    monkeypatch.setattr(sync, "_reclaim_client", lambda account: client)
-    sync.run_round()
+    monkeypatch.setattr(uploader, "_reclaim_client", lambda account: client)
+    uploader.run_round()
     assert "two@example.com" not in store.state["lanes"]
     assert store.state["lanes"]["test@example.com"]["phase"] == "done"
     assert store.q("SELECT COUNT(*) FROM copies")[0][0] == 0  # nothing sent to the paused account

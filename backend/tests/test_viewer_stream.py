@@ -15,6 +15,7 @@ import phone_uploads
 import stats
 import store
 import sync
+import uploader
 
 
 @pytest.fixture
@@ -67,8 +68,8 @@ def test_original_file_with_ranges(server, media):
 def test_file_details_and_single_retry(server, media):
     from helpers import FakeClient
 
-    todo = sync.scan()
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("broken")}), todo)
+    todo = uploader.scan()
+    uploader.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("broken")}), todo)
     _, _, body = get(server, "/api/file?path=Videos/c.mp4")
     f = json.loads(body)
     assert f["status"] == "failed" and "broken" in f["error"] and f["attempts"] == 1

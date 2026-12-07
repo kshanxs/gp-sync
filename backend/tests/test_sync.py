@@ -16,6 +16,7 @@ import metrics
 import stats
 import store
 import sync
+import uploader
 
 # --- gpmc contract: sync.py relies on these internals, so updates must keep them.
 
@@ -82,7 +83,7 @@ def test_outage_kind(error, expected):
 
 
 def test_scan_finds_only_media(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     names = sorted(Path(p).name for p, *_ in todo)
     assert names == ["a.jpg", "b.HEIC", "c.mp4"]
     assert store.state["library"]["files"] == 3
@@ -90,30 +91,30 @@ def test_scan_finds_only_media(media):
 
 
 def test_upload_records_results_and_retries(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad file")})
-    sync.upload_all(client, todo)
+    uploader.upload_all(client, todo)
     status = dict((Path(p).name, s) for p, s in store.q("SELECT path,status FROM files"))
     assert status == {"a.jpg": "uploaded", "b.HEIC": "exists", "c.mp4": "failed"}
 
     # Next scan only retries the failed file.
-    assert [Path(p).name for p, *_ in sync.scan()] == ["c.mp4"]
+    assert [Path(p).name for p, *_ in uploader.scan()] == ["c.mp4"]
     assert store.state["library"]["synced_files"] == 2
 
 
 def test_outage_does_not_use_up_retries(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     client = FakeClient({"a.jpg": requests.ConnectionError("offline"), "b.HEIC": "uploading", "c.mp4": "uploading"})
-    sync.upload_all(client, todo)
+    uploader.upload_all(client, todo)
     assert store.q("SELECT COUNT(*) FROM files WHERE status='failed'")[0][0] == 0
     assert "connection" in store.state["error"]
 
 
 def test_gives_up_after_max_attempts(media):
     for _ in range(config.MAX_ATTEMPTS):
-        todo = [t for t in sync.scan() if Path(t[0]).name == "a.jpg"]
-        sync.upload_all(FakeClient({"a.jpg": KeyError("bad")}), todo)
-    assert "a.jpg" not in [Path(p).name for p, *_ in sync.scan()]
+        todo = [t for t in uploader.scan() if Path(t[0]).name == "a.jpg"]
+        uploader.upload_all(FakeClient({"a.jpg": KeyError("bad")}), todo)
+    assert "a.jpg" not in [Path(p).name for p, *_ in uploader.scan()]
 
 
 # --- web page and API
@@ -200,8 +201,8 @@ def test_backfill_from_existing_uploads(clean_stats, media):
 
 
 def test_upload_records_daily_stats(clean_stats, media):
-    todo = sync.scan()
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
+    todo = uploader.scan()
+    uploader.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
     tot = stats.totals()
     assert (tot["photos"], tot["existing"], tot["failed"], tot["photo_bytes"]) == (1, 1, 1, 100)
 

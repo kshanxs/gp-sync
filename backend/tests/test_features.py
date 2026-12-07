@@ -20,6 +20,7 @@ import settings
 import stats
 import store
 import sync
+import uploader
 
 OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
 
@@ -37,7 +38,7 @@ def test_default_folders_are_photos_and_videos(media):
     fmap = google_accounts.folder_map()
     assert fmap["Photos"] == fmap["Videos"] == "test@example.com"
     assert fmap["Downloads"] == ""
-    assert "movie.mp4" not in names(sync.scan())
+    assert "movie.mp4" not in names(uploader.scan())
     assert store.state["folders"]["Downloads"]["files"] == 1  # counted, not backed up
 
 
@@ -45,28 +46,28 @@ def test_choose_folders(media):
     (config.MEDIA / "Downloads").mkdir(exist_ok=True)
     (config.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
     settings.update_settings({"folders": {"Downloads": "test@example.com", "Photos": "", "Videos": ""}})
-    assert names(sync.scan()) == ["movie.mp4"]
+    assert names(uploader.scan()) == ["movie.mp4"]
     settings.update_settings({"folders": {"Downloads": "nobody@example.com"}})  # unknown account: skipped
-    assert names(sync.scan()) == []
+    assert names(uploader.scan()) == []
 
 
 def test_second_account_gets_its_own_folder(media):
     google_accounts.save_account(OTHER_AUTH)
     assert [a for a, _ in google_accounts.accounts()] == ["test@example.com", "family@example.com"]
     settings.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
-    by_account = {Path(p).name: acc for p, _, _, acc in sync.scan()}
+    by_account = {Path(p).name: acc for p, _, _, acc in uploader.scan()}
     assert by_account == {"a.jpg": "test@example.com", "b.HEIC": "test@example.com", "c.mp4": "family@example.com"}
 
 
 def test_moving_a_folder_to_another_account_uploads_again(media):
     google_accounts.save_account(OTHER_AUTH)
-    todo = sync.scan()
-    sync.upload_all(
+    todo = uploader.scan()
+    uploader.upload_all(
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), todo, "test@example.com"
     )
-    assert sync.scan() == []
+    assert uploader.scan() == []
     settings.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
-    assert [(Path(p).name, a) for p, _, _, a in sync.scan()] == [("c.mp4", "family@example.com")]
+    assert [(Path(p).name, a) for p, _, _, a in uploader.scan()] == [("c.mp4", "family@example.com")]
 
 
 def test_replacing_a_login_keeps_account_order(media):
@@ -140,7 +141,7 @@ def test_next_window_opens_at_start_hour():
 def test_upload_stops_outside_window(media, monkeypatch):
     settings.update_settings({"schedule": {"enabled": True, "start": 1, "end": 2}})
     monkeypatch.setattr(sync, "upload_allowed", lambda st=None, now=None: False)
-    sync.upload_all(FakeClient({}), sync.scan(), "test@example.com")
+    uploader.upload_all(FakeClient({}), uploader.scan(), "test@example.com")
     assert store.q("SELECT COUNT(*) FROM files")[0][0] == 0
 
 
@@ -215,7 +216,7 @@ def test_albums_are_created_once_then_reused(media):
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"})
     client.api = FakeApi()
     settings.update_settings({"albums": "top"})
-    sync.upload_all(client, sync.scan())
+    uploader.upload_all(client, uploader.scan())
     assert ("create", "trip", ["media-key"]) in client.api.calls
     albums.flush_albums(client, "test@example.com", {"trip": ["k2"]})
     assert client.api.calls[-1] == ("add", "album-trip", ["k2"])
@@ -225,7 +226,9 @@ def test_albums_are_created_once_then_reused(media):
 
 
 def test_file_search(server, media):
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), sync.scan())
+    uploader.upload_all(
+        FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), uploader.scan()
+    )
     res = sync.list_files(query="trip")
     assert [i["name"] for i in res["items"]] == ["Photos/trip/a.jpg"]
     assert res["items"][0]["google_url"] == "https://photos.google.com/photo/media-key"
@@ -286,7 +289,9 @@ def test_video_thumbnail_comes_from_google(media, monkeypatch):
     buf = io.BytesIO()
     Image.new("RGB", (640, 360), "blue").save(buf, "JPEG")
     monkeypatch.setattr(Api, "get_thumbnail", lambda self, key, width=None: buf.getvalue())
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), sync.scan())
+    uploader.upload_all(
+        FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), uploader.scan()
+    )
     target = sync.thumbnail("Videos/c.mp4")
     assert target and target.suffix == ".webp"
 
@@ -351,15 +356,17 @@ def test_alert_events(media, monkeypatch):
     monkeypatch.setattr(sync.notify, "send", lambda cfg, title, message, tags="", on_done=None: sent.append(title))
     settings.update_settings({"notify": {"ntfy_url": "https://ntfy.sh/x", "round_min": 2, "on_gave_up": True}})
     for _ in range(config.MAX_ATTEMPTS):
-        todo = [t for t in sync.scan() if Path(t[0]).name == "c.mp4"]
-        sync.upload_all(FakeClient({"c.mp4": KeyError("bad")}), todo)
+        todo = [t for t in uploader.scan() if Path(t[0]).name == "c.mp4"]
+        uploader.upload_all(FakeClient({"c.mp4": KeyError("bad")}), todo)
     assert sent.count("GP Sync: gave up on a file") == 1
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), sync.scan())
+    uploader.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), uploader.scan())
     assert sent[-1] == "GP Sync: backup done"
     settings.update_settings({"notify": {"on_round": False}})
     sent.clear()
     store.q("DELETE FROM files")
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), sync.scan())
+    uploader.upload_all(
+        FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), uploader.scan()
+    )
     assert sent == []
 
 
@@ -372,7 +379,7 @@ def test_login_rejected_alert_once(media, monkeypatch):
     resp.status_code = 403
     for _ in range(3):
         err = requests.HTTPError(response=resp)
-        sync.upload_all(FakeClient({"a.jpg": err, "b.HEIC": err, "c.mp4": err}), sync.scan()[:1])
+        uploader.upload_all(FakeClient({"a.jpg": err, "b.HEIC": err, "c.mp4": err}), uploader.scan()[:1])
     assert sent == ["GP Sync: login rejected"]
     assert "rejected the login" in store.state["error"]  # Uptime Kuma watches for this text
 
@@ -385,12 +392,12 @@ def test_weekly_summary_schedule(media, monkeypatch, clean_stats):
     monday_0830 = time_at("2026-11-02 08:30") - 330 * 60  # 08:30 in India
     monkeypatch.setattr(sync.time, "time", lambda: monday_0830)
     metrics.add_stats(monday_0830 - 2 * 86400, photos=5, photo_bytes=2048)  # Saturday
-    assert sync.weekly_summary(now=monday_0830) is None  # before 09:00
-    msg = sync.weekly_summary(now=monday_0830 + 3600)
+    assert uploader.weekly_summary(now=monday_0830) is None  # before 09:00
+    msg = uploader.weekly_summary(now=monday_0830 + 3600)
     assert "5 photos" in msg and sent == [msg]
-    assert sync.weekly_summary(now=monday_0830 + 7200) is None  # only once a week
+    assert uploader.weekly_summary(now=monday_0830 + 7200) is None  # only once a week
     monkeypatch.setattr(sync.time, "time", lambda: monday_0830 + 7 * 86400)
-    assert sync.weekly_summary(now=monday_0830 + 7 * 86400 + 3600) is not None  # next Monday
+    assert uploader.weekly_summary(now=monday_0830 + 7 * 86400 + 3600) is not None  # next Monday
 
 
 def test_health(server, media, monkeypatch):
@@ -410,9 +417,9 @@ def test_health(server, media, monkeypatch):
 
 def test_duplicate_finder(media):
     (config.MEDIA / "Photos" / "copy.jpg").write_bytes(b"x" * 100)  # same bytes as trip/a.jpg
-    sync.upload_all(
+    uploader.upload_all(
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading", "copy.jpg": "skipped"}),
-        sync.scan(),
+        uploader.scan(),
     )
     d = sync.duplicates()
     assert d["wasted"] == 100
@@ -453,7 +460,9 @@ def test_installable_app(server):
 
 def test_activity_is_saved_and_filtered(media):
     store.sq("DELETE FROM events")
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), sync.scan())
+    uploader.upload_all(
+        FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), uploader.scan()
+    )
     store.log("Settings saved", "info")
     everything = stats.activity()["items"]
     assert [e["kind"] for e in everything][:1] == ["info"]  # newest first
@@ -507,7 +516,7 @@ def test_latency_measurement():
 def test_folder_report_counts_any_folder(media):
     (media / "Photos" / "trip" / "day2").mkdir(exist_ok=True)
     (media / "Photos" / "trip" / "day2" / "d.mov").write_bytes(b"v" * 50)
-    sync.scan()
+    uploader.scan()
     store.state["last_scan"] = time.time()
     top = sync.folder_report("", "folders", 7)
     names = {c["name"]: c for c in top["children"]}
@@ -539,7 +548,7 @@ def test_folder_report_groups_devices(media):
         (media / "Photos" / dev / "0a" / f"{dev}.jpg").write_bytes(b"p" * 10)
     (media / "Documents" / "Phone").mkdir(parents=True, exist_ok=True)
     (media / "Documents" / "Phone" / "x.jpg").write_bytes(b"d" * 10)  # not a backed-up folder
-    sync.scan()
+    uploader.scan()
     r = sync.folder_report("", "devices", 30)
     devices = {c["name"]: c for c in r["children"]}
     assert devices["Pixel"]["files"] == 2
@@ -550,7 +559,7 @@ def test_folder_report_groups_devices(media):
 def test_folder_report_dates_files_by_arrival(media):
     old = time.time() - 40 * 86400
     os.utime(media / "Videos" / "c.mp4", (old, old))  # copied with its original date kept
-    sync.scan()
+    uploader.scan()
     r = sync.folder_report("Videos", "folders", 30)
     assert r["total"]["new"] == 1  # it still arrived today
 
@@ -581,7 +590,7 @@ def test_daily_tracking_filters_by_timezone_and_status(media, monkeypatch):
 
 
 def test_folders_api_rejects_unsafe_paths(media, server):
-    sync.scan()
+    uploader.scan()
     with urllib.request.urlopen(f"{server}/api/folders?path=Photos") as r:
         assert json.load(r)["total"]["files"] == 2
     with pytest.raises(urllib.error.HTTPError) as bad:
@@ -593,7 +602,7 @@ def test_backup_app_buckets_are_hidden_and_files_listed(media):
     for b in ("0a", "1f", "b2", "ff"):
         (media / "Photos" / "iPhone" / b).mkdir(parents=True, exist_ok=True)
         (media / "Photos" / "iPhone" / b / f"{b}.jpg").write_bytes(b"p" * 10)
-    sync.scan()
+    uploader.scan()
     store.state["last_scan"] = time.time()
     r = sync.folder_report("Photos/iPhone", "folders", 30)
     assert r["buckets"] and r["children"] == [] and r["total"]["files"] == 4
@@ -622,7 +631,7 @@ def test_backup_app_buckets_are_hidden_and_files_listed(media):
 def test_overview_only_counts_backed_up_folders(media):
     (media / "Downloads" / "Film").mkdir(parents=True, exist_ok=True)
     (media / "Downloads" / "Film" / "poster.jpg").write_bytes(b"d" * 10)
-    sync.scan()
+    uploader.scan()
     store.state["last_scan"] = time.time()
     top = sync.folder_report("", "folders", 30)
     assert {c["name"] for c in top["children"]} == {"Photos", "Videos"}  # Downloads isn't backed up
@@ -641,18 +650,18 @@ def test_priority_folders_upload_first(media):
     (media / "Photos" / "zz-phone").mkdir()
     (media / "Photos" / "zz-phone" / "z.jpg").write_bytes(b"z" * 10)
     names = lambda todo: [config.rel(p) for p, *_ in todo]  # noqa: E731
-    assert names(sync.scan())[0] != "Photos/zz-phone/z.jpg"  # usual order: by folder name
+    assert names(uploader.scan())[0] != "Photos/zz-phone/z.jpg"  # usual order: by folder name
     st = settings.update_settings({"priority": ["Photos/zz-phone", "../etc", "Photos/zz-phone", "Videos"]})
     assert st["priority"] == ["Photos/zz-phone", "Videos"]  # unsafe and repeated ones dropped
-    order = names(sync.scan(st))
+    order = names(uploader.scan(st))
     assert order[:2] == ["Photos/zz-phone/z.jpg", "Videos/c.mp4"]
     settings.update_settings({"priority": []})
 
 
 def test_priority_change_reorders_a_running_round(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     seen = []
-    queue = sync.UploadQueue(todo)
+    queue = uploader.UploadQueue(todo)
     seen.append(config.rel(next(queue)[0]))
     settings.update_settings({"priority": ["Videos"]})  # changed while uploading
     seen += [config.rel(item[0]) for item in queue]
@@ -680,7 +689,7 @@ def test_parallel_uploads(media):
                 with lock:
                     at_once[0] -= 1
 
-    sync.upload_all(Slow({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "skipped"}), sync.scan())
+    uploader.upload_all(Slow({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "skipped"}), uploader.scan())
     assert peak[0] == 3
     statuses = dict(store.q("SELECT path, status FROM files"))
     assert sorted(statuses.values()) == ["exists", "uploaded", "uploaded"]

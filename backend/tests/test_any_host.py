@@ -15,6 +15,7 @@ import google_accounts
 import phone_uploads
 import settings
 import sync
+import uploader
 
 
 def get(server, path, auth=None):
@@ -43,10 +44,10 @@ def test_excluded_folders_are_not_backed_up(media, monkeypatch):
         (media / "Photos" / d).mkdir(exist_ok=True)
         (media / "Photos" / d / "x.jpg").write_bytes(b"x" * 10)
     (media / "Photos" / "keep.jpg").write_bytes(b"k" * 10)
-    names = {os.path.basename(p) for p, *_ in sync.scan()}
+    names = {os.path.basename(p) for p, *_ in uploader.scan()}
     assert "keep.jpg" in names and "x.jpg" not in names
     monkeypatch.setattr(config, "EXCLUDE", ("keep.*",))
-    names = {os.path.basename(p) for p, *_ in sync.scan()}
+    names = {os.path.basename(p) for p, *_ in uploader.scan()}
     assert "keep.jpg" not in names and "x.jpg" in names
 
 

@@ -17,7 +17,7 @@ import metrics
 import phone_uploads
 import stats
 import store
-import sync
+import uploader
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ def test_uploaded_file_is_backed_up(server, uploads, monkeypatch):
     monkeypatch.setattr(phone_uploads, "_owned", lambda p: None)
     code, r = send(server, "phone.jpg", b"from-phone", 1_700_000_000_000)
     assert code == 200
-    assert any(config.rel(p) == r["saved"] for p, *_ in sync.scan())
+    assert any(config.rel(p) == r["saved"] for p, *_ in uploader.scan())
 
 
 def test_share_without_service_worker_opens_upload_page(server):
@@ -104,8 +104,8 @@ def test_share_without_service_worker_opens_upload_page(server):
 
 def test_upload_times_are_recorded(media, clean_stats):
     store.sq("DELETE FROM uploads")
-    todo = sync.scan()
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
+    todo = uploader.scan()
+    uploader.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
     rows = dict(store.sq("SELECT name, result FROM uploads"))
     assert rows == {"Photos/trip/a.jpg": "uploaded", "Photos/b.HEIC": "exists", "Videos/c.mp4": "failed"}
     t = stats.totals()
@@ -114,7 +114,7 @@ def test_upload_times_are_recorded(media, clean_stats):
 
 def test_insights(media, clean_stats):
     store.sq("DELETE FROM uploads")
-    sync.scan()
+    uploader.scan()
     stats.save_upload("Photos/x.jpg", "photo", 4_000_000, 2000, "uploaded", "a")
     stats.save_upload("Photos/y.jpg", "photo", 2_000_000, 1000, "uploaded", "a")
     stats.save_upload("Videos/z.mp4", "video", 90_000_000, 60_000, "uploaded", "a")

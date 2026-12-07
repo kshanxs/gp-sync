@@ -26,6 +26,7 @@ import media
 import settings
 import store
 import sync
+import uploader
 
 ACC = "test@example.com"
 DAY = 86400
@@ -161,14 +162,14 @@ def dates(media, tmp_path, monkeypatch):
 
 def upload(client, *paths):
     todo = [(str(p), p.stat().st_size, p.stat().st_mtime, ACC) for p in paths]
-    sync.upload_all(client, todo, ACC)
+    uploader.upload_all(client, todo, ACC)
 
 
 def test_undated_upload_gets_the_earliest_identical_copy(dates):
     snap = jpeg()
     early = put("Photos/old/a.jpg", snap, 1_700_000_000)
     late = put("Photos/new/b.jpg", snap, 1_700_000_000 + 5 * DAY)
-    sync.scan()  # the index lists both files
+    uploader.scan()  # the index lists both files
     client = GpmcLike()
     upload(client, late)
     assert client.api.sent == [1_700_000_000]  # not the later copy's time
@@ -233,7 +234,7 @@ def test_picked_date_wins(dates):
 def test_album_waits_for_the_choice_then_adds_once(dates):
     put("Photos/e.jpg", jpeg(), 1_700_000_000)
     put("Photos/f.jpg", jpeg("2020:01:01 12:00:00", (0, 0, 200)), 1_700_000_000)
-    sync.scan()
+    uploader.scan()
     client = GpmcLike()
     upload(client, config.MEDIA / "Photos/e.jpg", config.MEDIA / "Photos/f.jpg")
     assert not date_fixes.undated_album_step(lambda a: client)  # not asked yet
@@ -253,7 +254,7 @@ def test_album_adds_new_files_after_older_ones_got_a_date(dates):
     # One file was added to the album and later got a date of its own; a new undated file must
     # still be added even though the album already lists as many paths as there are undated files.
     put("Photos/new.jpg", jpeg(), 1_700_000_000)
-    sync.scan()
+    uploader.scan()
     client = GpmcLike()
     upload(client, config.MEDIA / "Photos/new.jpg")
     settings.update_settings({"undated": {"asked": True}})
@@ -278,7 +279,7 @@ def test_fix_round_trip(dates):
     sha1hex = hashlib.sha1(snap).hexdigest()
     early = put("Photos/a/early.jpg", snap, 1_700_000_000)
     late = put("Photos/b/late.jpg", snap, 1_700_000_000 + 3 * DAY)
-    sync.scan()
+    uploader.scan()
     # Uploaded by an older version: Google got the later copy's time.
     store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'uploaded','OLD',?,?,?)",

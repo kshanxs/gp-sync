@@ -22,6 +22,7 @@ import provenance
 import settings
 import store
 import sync
+import uploader
 
 SNAP = b"Snapchat/14.13.0.53 (iPhone17,3; iOS 26.5; gzip)"
 
@@ -208,7 +209,7 @@ def src(dates):
 
 def _uploaded(name, data, mtime=1_790_000_000, client=None):
     p = put(name, data, mtime)
-    sync.scan()
+    uploader.scan()
     client = client or GpmcLike()
     upload(client, p)
     store.state["phase"] = "idle"  # the upload is over; labels are made while idle
@@ -219,7 +220,7 @@ def test_labels_files_while_idle_and_keeps_decisions(src):
     put("Photos/snap.jpg", exif_jpeg(comment=snap_comment()), 1_790_000_000)
     put("Photos/cam.jpg", exif_jpeg(make="Apple", model="iPhone 16", software="26.5", date="2026:05:01 10:00:00"),
         1_790_000_000)  # fmt: skip
-    sync.scan()
+    uploader.scan()
     date_fixes.dates_some()
     rows = dict(store.sq("SELECT path, source FROM provenance"))
     assert rows == {str(config.MEDIA / "Photos/snap.jpg"): "snapchat", str(config.MEDIA / "Photos/cam.jpg"): "camera"}
@@ -230,7 +231,7 @@ def test_labels_files_while_idle_and_keeps_decisions(src):
     assert date_fixes.sources_decide(["Photos/snap.jpg"], "instagram") == {"updated": 1}
     assert date_fixes.estimated_date(str(config.MEDIA / "Photos/snap.jpg")) is None  # no longer Snapchat
     put("Photos/snap.jpg", exif_jpeg((1, 2, 3), comment=snap_comment()), 1_790_000_100)  # changed
-    sync.scan()
+    uploader.scan()
     date_fixes.dates_some()
     assert store.sq(
         "SELECT source, decision FROM provenance WHERE path=?", (str(config.MEDIA / "Photos/snap.jpg"),)
@@ -249,11 +250,11 @@ def test_names_and_estimates_feed_the_upload_date(src):
 
     put("Photos/cam.jpg", exif_jpeg(make="Apple", model="iPhone 16", software="26.5", date="2026:05:01 10:00:00"),
         1_790_000_000)  # fmt: skip
-    sync.scan()
+    uploader.scan()
     date_fixes.dates_some()
     client = GpmcLike()
     snap = put("Photos/snap.jpg", exif_jpeg(comment=snap_comment()), 1_790_000_000)
-    sync.scan()
+    uploader.scan()
     upload(client, snap)  # labelled and estimated right before the upload
     assert client.api.sent == [pytest.approx(date_fixes.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)]
     settings.update_settings({"sources": {"estimate_dates": False}})

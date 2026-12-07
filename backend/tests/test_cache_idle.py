@@ -13,6 +13,7 @@ import config
 import metrics
 import store
 import sync
+import uploader
 
 
 def get(server, path, method="GET"):
@@ -73,7 +74,7 @@ def test_answers_follow_the_user_at_once_and_background_work_soon(server, media,
     import time as clock
 
     cache.clear()
-    sync.scan()
+    uploader.scan()
     add = "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)"
     store.q(add, ("/x/a.jpg", 1, 1, "uploaded", 1))
     total = lambda: json.loads(get(server, "/api/files")[2])["total"]  # noqa: E731
@@ -116,7 +117,7 @@ def test_scan_while_paused_counts_and_records_time(media):
     config.PAUSE_FILE.touch()
     try:
         store.state["last_scan"] = 0
-        sync.run_round()
+        uploader.run_round()
         assert store.state["phase"] == "paused"
         assert store.state["last_scan"] > 0
         assert store.state["library"]["files"] == 3
@@ -128,7 +129,7 @@ def test_scan_without_account_is_setup(media):
     for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
     store.state["last_scan"] = 0
-    sync.run_round()
+    uploader.run_round()
     assert store.state["phase"] == "setup" and store.state["last_scan"] > 0
 
 
@@ -211,7 +212,7 @@ def test_pause_then_scan_keeps_paused(server, media):
     try:
         assert config.PAUSE_FILE.exists()
         post(server + "/api/sync")
-        sync.run_round()
+        uploader.run_round()
         assert json.loads(get(server, "/api/status")[2])["phase"] == "paused"
     finally:
         config.PAUSE_FILE.unlink(missing_ok=True)

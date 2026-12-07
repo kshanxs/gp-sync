@@ -13,6 +13,7 @@ import precheck
 import settings
 import store
 import sync
+import uploader
 
 MAIN, TWO = "test@example.com", "two@example.com"
 SECOND = "androidId=abc&app=com.google.android.apps.photos&Email=two%40example.com&lang=en_US&Token=y"
@@ -42,7 +43,7 @@ def two(media, tmp_path, monkeypatch):
     google_library._library_db(TWO).parent.mkdir(parents=True)
     google_library._library_db(MAIN).parent.mkdir(parents=True)
     settings.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
-    sync.scan()
+    uploader.scan()
     yield
     store.q("DELETE FROM copies")
     store.q("DELETE FROM prechecks")
@@ -72,7 +73,7 @@ def test_only_an_account_added_to_a_folder_already_backed_up_is_checked(two):
 
 def test_nothing_is_sent_to_the_account_while_it_is_checked(two):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN]})
-    todo = sync.scan()
+    todo = uploader.scan()
     assert not [t for t in todo if t[3] == TWO]  # held
     assert {t[3] for t in todo} == {MAIN}  # the main backup goes on as usual
 
@@ -88,12 +89,12 @@ def test_matches_are_recorded_without_uploading_and_the_rest_waits(two):
         ("a.jpg", "exists", "K0", precheck.PRECHECK_NOTE)
     ]
     assert sync.account_speeds().get(TWO, 0) == 0  # found, not uploaded: no pace from it
-    assert not [t for t in sync.scan() if t[3] == TWO]  # still waits for the user
+    assert not [t for t in uploader.scan() if t[3] == TWO]  # still waits for the user
     accs = {a["account"]: a for a in sync.folder_report("Photos")["total"]["accounts"]}
     assert (accs[TWO]["exists"], accs[TWO]["waiting"]) == (1, 1)
     # Start: only what Google didn't have is sent.
     assert precheck.precheck_start(TWO) == 1
-    sent = [t for t in sync.scan() if t[3] == TWO]
+    sent = [t for t in uploader.scan() if t[3] == TWO]
     assert [t[0].rsplit("/", 1)[-1] for t in sent] == ["b.HEIC"]
 
 
@@ -122,7 +123,7 @@ def test_a_failed_check_can_be_tried_again_or_skipped(two):
     assert precheck.precheck_list()[0]["state"] == "waiting"
     precheck.precheck_start(TWO, "Photos")  # sync without checking
     assert precheck.precheck_list() == []
-    assert len([t for t in sync.scan() if t[3] == TWO]) == 2
+    assert len([t for t in uploader.scan() if t[3] == TWO]) == 2
 
 
 def test_settings_and_start_over_http(two, server):
