@@ -14,6 +14,7 @@ from helpers import post
 from test_dates import ACC, DAY, GpmcLike, jpeg, library_item, put, upload
 from test_dates import dates as dates  # the fixture
 
+import config
 import provenance
 import sync
 
@@ -216,19 +217,19 @@ def test_labels_files_while_idle_and_keeps_decisions(src):
     sync.scan()
     sync.dates_some()
     rows = dict(sync.sq("SELECT path, source FROM provenance"))
-    assert rows == {str(sync.MEDIA / "Photos/snap.jpg"): "snapchat", str(sync.MEDIA / "Photos/cam.jpg"): "camera"}
+    assert rows == {str(config.MEDIA / "Photos/snap.jpg"): "snapchat", str(config.MEDIA / "Photos/cam.jpg"): "camera"}
     # Only one camera photo on 26.5: the snap is placed on that day (and before it reached the server).
-    est = sync.estimated_date(str(sync.MEDIA / "Photos/snap.jpg"))
+    est = sync.estimated_date(str(config.MEDIA / "Photos/snap.jpg"))
     assert est == pytest.approx(sync.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)
 
     assert sync.sources_decide(["Photos/snap.jpg"], "instagram") == {"updated": 1}
-    assert sync.estimated_date(str(sync.MEDIA / "Photos/snap.jpg")) is None  # no longer Snapchat
+    assert sync.estimated_date(str(config.MEDIA / "Photos/snap.jpg")) is None  # no longer Snapchat
     put("Photos/snap.jpg", exif_jpeg((1, 2, 3), comment=snap_comment()), 1_790_000_100)  # changed
     sync.scan()
     sync.dates_some()
-    assert sync.sq("SELECT source, decision FROM provenance WHERE path=?", (str(sync.MEDIA / "Photos/snap.jpg"),)) == [
-        ("snapchat", "instagram")
-    ]
+    assert sync.sq(
+        "SELECT source, decision FROM provenance WHERE path=?", (str(config.MEDIA / "Photos/snap.jpg"),)
+    ) == [("snapchat", "instagram")]
     with pytest.raises(ValueError):
         sync.sources_decide(["Photos/snap.jpg"], "myspace")
     assert sync.sources_decide(["Photos/snap.jpg"], "auto") == {"updated": 1}
@@ -310,7 +311,7 @@ def test_app_album_replaces_the_date_unknown_album(src):
     sync.update_settings({"undated": {"asked": True}})
     assert sync.own_album_paths() == set()  # sources not chosen yet: Date unknown still gets it
     sync.update_settings({"sources": {"asked": True}})
-    assert sync.own_album_paths() == {str(sync.MEDIA / "Photos/snap.jpg")}
+    assert sync.own_album_paths() == {str(config.MEDIA / "Photos/snap.jpg")}
     assert not sync.undated_album_step(lambda a: client)
 
 

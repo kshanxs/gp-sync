@@ -17,6 +17,7 @@ from gpmc.db import Storage
 from gpmc.models import MediaItem
 from helpers import post
 
+import config
 import media
 import sync
 
@@ -48,7 +49,7 @@ def movie(created):
 
 
 def put(name, data, mtime):
-    p = sync.MEDIA / name
+    p = config.MEDIA / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)
     os.utime(p, (mtime, mtime))
@@ -146,10 +147,10 @@ def dates(media, tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     sync.dates_state.clear()
     monkeypatch.setitem(sync.state, "phase", "idle")  # date checks only run while idle
-    for p in list(sync.MEDIA.rglob("*")):
+    for p in list(config.MEDIA.rglob("*")):
         if p.is_file():
             p.unlink()
-    return sync.MEDIA
+    return config.MEDIA
 
 
 def upload(client, *paths):
@@ -226,7 +227,7 @@ def test_album_waits_for_the_choice_then_adds_once(dates):
     put("Photos/f.jpg", jpeg("2020:01:01 12:00:00", (0, 0, 200)), 1_700_000_000)
     sync.scan()
     client = GpmcLike()
-    upload(client, sync.MEDIA / "Photos/e.jpg", sync.MEDIA / "Photos/f.jpg")
+    upload(client, config.MEDIA / "Photos/e.jpg", config.MEDIA / "Photos/f.jpg")
     assert not sync.undated_album_step(lambda a: client)  # not asked yet
     sync.update_settings({"undated": {"asked": True}})
     assert sync.undated_album_step(lambda a: client)
@@ -246,9 +247,9 @@ def test_album_adds_new_files_after_older_ones_got_a_date(dates):
     put("Photos/new.jpg", jpeg(), 1_700_000_000)
     sync.scan()
     client = GpmcLike()
-    upload(client, sync.MEDIA / "Photos/new.jpg")
+    upload(client, config.MEDIA / "Photos/new.jpg")
     sync.update_settings({"undated": {"asked": True}})
-    sync.sq("INSERT INTO undated_album VALUES (?,?,?)", (str(sync.MEDIA / "Photos/old.jpg"), ACC, "Date unknown"))
+    sync.sq("INSERT INTO undated_album VALUES (?,?,?)", (str(config.MEDIA / "Photos/old.jpg"), ACC, "Date unknown"))
     assert sync.undated_album_step(lambda a: client)
     assert list(client.api.albums.values()) == [("Date unknown", ["KEY1"])]
 
@@ -494,7 +495,7 @@ def test_recheck_still_respects_google_trash(dates):
 def test_library_filter_and_api(dates, server):
     p = put("Photos/u.jpg", jpeg(), 1_700_000_000)
     put("Photos/v.jpg", jpeg("2020:01:01 12:00:00"), 1_700_000_000)
-    upload(GpmcLike(), p, sync.MEDIA / "Photos/v.jpg")
+    upload(GpmcLike(), p, config.MEDIA / "Photos/v.jpg")
     with urllib.request.urlopen(f"{server}/api/files?status=undated") as r:
         items = json.load(r)["items"]
     assert [(i["name"], i["undated"]) for i in items] == [("Photos/u.jpg", True)]

@@ -10,14 +10,15 @@ import urllib.request
 import pytest
 from helpers import post
 
+import config
 import sync
 
 
 @pytest.fixture
 def uploads(media, monkeypatch):
     monkeypatch.setattr(sync, "_owned", lambda p: None)
-    sync.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    return sync.UPLOAD_DIR
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    return config.UPLOAD_DIR
 
 
 def get(server, path, headers=None):
@@ -74,7 +75,7 @@ def test_file_details_and_single_retry(server, media):
 
     _, body = post(server + "/api/retry", json.dumps({"path": "Videos/c.mp4"}).encode())
     assert json.loads(body)["ok"] is True
-    assert sync.q("SELECT attempts FROM files WHERE path=?", (str(sync.MEDIA / "Videos/c.mp4"),))[0][0] == 0
+    assert sync.q("SELECT attempts FROM files WHERE path=?", (str(config.MEDIA / "Videos/c.mp4"),))[0][0] == 0
     _, body = post(server + "/api/retry", json.dumps({"path": "Photos/trip/a.jpg"}).encode())
     assert json.loads(body)["ok"] is False  # not failed: nothing to do
 
@@ -101,7 +102,7 @@ def test_upload_in_pieces_and_resume(server, uploads):
     assert code == 409 and r["offset"] == 4000
     code, r = piece(server, uid, "VID_1.mp4", 4000, len(data), data[4000:], folder="Goa Trip")
     assert code == 200 and r["saved"] == "Photos/Uploads/Goa Trip/VID_1.mp4"
-    assert (sync.MEDIA / r["saved"]).read_bytes() == data
+    assert (config.MEDIA / r["saved"]).read_bytes() == data
     assert not list((uploads / sync.CHUNKS).glob("*.part"))
     _, _, body = get(server, "/api/upload")
     assert "Goa Trip" in json.loads(body)["folders"]

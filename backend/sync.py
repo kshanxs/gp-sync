@@ -34,90 +34,45 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cache
+import config
 import livephoto
 import media
 import notify
 import pace
 import provenance
 import snapchat
-
-HERE = Path(__file__).resolve().parent
-# VERSION sits next to sync.py in the image, one level up (repo root) when run from backend/.
-_VERSION_FILE = next((p for p in (HERE / "VERSION", HERE.parent / "VERSION") if p.exists()), None)
-VERSION = _VERSION_FILE.read_text().strip() if _VERSION_FILE else "dev"
-
-
-def _backend_version():
-    """The backend's own version (pyproject.toml): raised only when the server side changes. VERSION
-    is the release (image tag); the dashboard has its own in web/package.json."""
-    import tomllib
-
-    with contextlib.suppress(OSError, ValueError, KeyError):
-        return tomllib.loads((HERE / "pyproject.toml").read_text())["project"]["version"]
-    return VERSION
-
-
-BACKEND_VERSION = _backend_version()
-DATA = Path(os.environ.get("DATA_DIR", "/data"))
-MEDIA = Path(os.environ.get("MEDIA_DIR", "/media"))
-PORT = int(os.environ.get("PORT", "8527"))
-HOST = os.environ.get("HOST", "0.0.0.0")
-INTERVAL = int(os.environ.get("SCAN_INTERVAL_MINUTES", "5")) * 60
-SETTLE = int(os.environ.get("SETTLE_SECONDS", "120"))  # skip files still being copied
-MAX_ATTEMPTS = 5
-MAX_ACCOUNTS = 5  # Google accounts one app can hold
-NET_HISTORY = 90  # seconds of speed history kept for the graph
-STARTED = time.time()
-
-LEGACY_AUTH_FILE = DATA / "auth_data"  # single account (older installs)
-ACCOUNTS_DIR = DATA / "accounts"
-PAUSE_FILE = DATA / "paused"
-DB_FILE = DATA / "state.db"
-STATS_FILE = DATA / "stats.db"
-THUMBS = DATA / "thumbs"
-# The data folder is a volume under Docker, but a plain path when run from source: make it so the
-# databases below can be opened. A read-only or missing parent is left to fail where it is used.
-with contextlib.suppress(OSError):
-    DATA.mkdir(parents=True, exist_ok=True)
-# Phones upload here (Umbrel: Photos/Uploads). The rest of the media stays read-only.
-UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", "/uploads"))
-UPLOAD_OWNER = (int(os.environ.get("PUID", "1000")), int(os.environ.get("PGID", "1000")))
-MAX_UPLOAD = 50 * 1024**3
-upload_lock = threading.Lock()
-# The dashboard built by Vite (web/ → static/ in the image; ../web/dist when run from backend/ in the repo).
-STATIC_DIR = next(
-    (d for d in (HERE / "static", HERE.parent / "web" / "dist") if (d / "index.html").exists()), HERE / "static"
+from config import (
+    ACCOUNTS_DIR,
+    BACKEND_VERSION,
+    DATA,
+    DB_FILE,
+    DONE,
+    EXTS,
+    HOST,
+    HOST_NAME,
+    INTERVAL,
+    LEGACY_AUTH_FILE,
+    MAX_ACCOUNTS,
+    MAX_ATTEMPTS,
+    MAX_UPLOAD,
+    MEDIA,
+    NET_HISTORY,
+    PAUSE_FILE,
+    PORT,
+    SETTLE,
+    STARTED,
+    STATIC_DIR,
+    STATS_FILE,
+    THUMB_EXTS,
+    UPLOAD_OWNER,
+    VERSION,
+    VIDEO_EXTS,
+    ext,
+    rel,
+    top_folder,
 )
 
-PHOTO_EXTS = {
-    "jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff", "avif",
-    "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "srw", "pef",
-}  # fmt: skip
-VIDEO_EXTS = {"mp4", "mov", "m4v", "3gp", "3g2", "avi", "mkv", "webm", "mts", "m2ts", "wmv", "mpg", "mpeg"}
-EXTS = PHOTO_EXTS | VIDEO_EXTS
-THUMB_EXTS = {"jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff", "avif"}
-DONE = ("uploaded", "exists")
-# Top-level folders backed up until folders are chosen in Settings (FOLDERS="Photos,Videos" by
-# default; when none of them exist, every folder is backed up, mtime).
-DEFAULT_FOLDERS = tuple(f.strip() for f in os.environ.get("FOLDERS", "Photos,Videos").split(",") if f.strip())
-# Folder and file names never backed up (comma-separated patterns, * and ? allowed): NAS and
-# system clutter, and Immich's transcoded videos. Hidden names (starting with ".") are skipped too.
-DEFAULT_EXCLUDE = "@eaDir,#recycle,#snapshot,$RECYCLE.BIN,System Volume Information,lost+found,encoded-video"
-EXCLUDE = tuple(p.strip() for p in os.environ.get("EXCLUDE", DEFAULT_EXCLUDE).split(",") if p.strip())
-# Where the app is deployed. Nothing assumes a platform unless this says so: PLATFORM=umbrel turns
-# on Umbrel's wording and hints (the Umbrel app sets it). Empty: any Docker host. Older Umbrel
-# installs only set HOST_NAME=Umbrel, which counts as PLATFORM=umbrel.
-PLATFORM = os.environ.get("PLATFORM", "").strip().lower()
-if not PLATFORM and os.environ.get("HOST_NAME", "").strip().lower() == "umbrel":
-    PLATFORM = "umbrel"
-PLATFORM = PLATFORM or "docker"
-# What the dashboard calls the machine the files are on ("My NAS"); Umbrel's name on Umbrel.
-HOST_NAME = os.environ.get("HOST_NAME", "").strip() or ("Umbrel" if PLATFORM == "umbrel" else "this server")
-# Optional password for the dashboard and API (any user name). Umbrel has its own login.
-PASSWORD = os.environ.get("PASSWORD", "")
-# Names the dashboard may be opened by without a password, besides home-network ones (see host_allowed):
-# "photos.example.com", ".example.com" for every name under it, or "*" for any name.
-ALLOWED_HOSTS = tuple(h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip())
+upload_lock = threading.Lock()
 
 log_lines = collections.deque(maxlen=300)  # (unix time, kind, text, file name or None)
 state = {
@@ -176,19 +131,6 @@ def notify_change():
     changes[0] += 1
     with changed:
         changed.notify_all()
-
-
-def rel(path):
-    return str(path).removeprefix(str(MEDIA) + "/")
-
-
-def ext(name):
-    return str(name).rsplit(".", 1)[-1].lower()
-
-
-def top_folder(path):
-    parts = rel(path).split("/")
-    return parts[0] if len(parts) > 1 else ""
 
 
 # ---------------------------------------------------------------- upload state (SQLite)
@@ -699,7 +641,7 @@ def folder_targets(st=None, tops=None):
     accs = [a for a, _ in accounts()]
     tops = tops if tops is not None else list_top_folders()
     if st["folders"] is None:
-        defaults = [t for t in tops if t in DEFAULT_FOLDERS] or tops
+        defaults = [t for t in tops if t in config.DEFAULT_FOLDERS] or tops
         return {t: (accs[:1] if t in defaults else []) for t in tops}
     out = {}
     for t in tops:
@@ -715,7 +657,7 @@ def folder_map(st=None, tops=None):
 
 def skipped(name):
     """Hidden, or matches an EXCLUDE pattern."""
-    return name.startswith(".") or any(fnmatch.fnmatch(name, p) for p in EXCLUDE)
+    return name.startswith(".") or any(fnmatch.fnmatch(name, p) for p in config.EXCLUDE)
 
 
 def list_top_folders():
@@ -3063,7 +3005,7 @@ def thumb_some(limit=12):
         name = rel(path)
         try:
             p = safe_media_path(name)
-            if p and not media.thumb_path(THUMBS, str(p), p.stat().st_mtime).exists():
+            if p and not media.thumb_path(config.THUMBS, str(p), p.stat().st_mtime).exists():
                 thumbnail(name)
                 made += 1
         except Exception as e:
@@ -3130,7 +3072,7 @@ def thumbnail(name, size=media.THUMB_SIZE):
         return None
     big = size > media.THUMB_SIZE
     mtime = p.stat().st_mtime
-    target = media.thumb_path(THUMBS, str(p), f"{mtime}-{size}" if big else mtime)
+    target = media.thumb_path(config.THUMBS, str(p), f"{mtime}-{size}" if big else mtime)
     if target.exists():
         return target
     quality = 78 if big else 72
@@ -3157,7 +3099,7 @@ def thumbnail(name, size=media.THUMB_SIZE):
 
 def _gthumb_paths(name):
     """Where an item's Google thumbnail is kept: the usual size and the sharp one."""
-    base = THUMBS / "google" / hashlib.sha1(name.encode()).hexdigest()
+    base = config.THUMBS / "google" / hashlib.sha1(name.encode()).hexdigest()
     return Path(f"{base}.webp"), Path(f"{base}-{media.THUMB_BIG}.webp")
 
 
@@ -3223,7 +3165,7 @@ def warm_google_thumbs(account, keys, wait=False):
 
 
 def _small_thumb_path(account, key):
-    return THUMBS / "google-small" / f"{hashlib.sha1(f'{account}\n{key}'.encode()).hexdigest()}.webp"
+    return config.THUMBS / "google-small" / f"{hashlib.sha1(f'{account}\n{key}'.encode()).hexdigest()}.webp"
 
 
 def google_thumb_small(name):
@@ -3236,7 +3178,7 @@ def google_thumb_small(name):
     target = _small_thumb_path(account, key)
     if target.exists():
         return target
-    big = THUMBS / "google" / f"{hashlib.sha1(name.encode()).hexdigest()}.webp"
+    big = config.THUMBS / "google" / f"{hashlib.sha1(name.encode()).hexdigest()}.webp"
     if big.exists():
         return big
     from gpmc.api import Api
@@ -3258,7 +3200,7 @@ def preview(name):
     p = safe_media_path(name)
     if not p or ext(p.name) not in THUMB_EXTS:
         return None
-    target = media.thumb_path(THUMBS, str(p), f"{p.stat().st_mtime}-{PREVIEW_SIZE}")
+    target = media.thumb_path(config.THUMBS, str(p), f"{p.stat().st_mtime}-{PREVIEW_SIZE}")
     return target if target.exists() else media.make_thumbnail(p, target, PREVIEW_SIZE, 82)
 
 
@@ -3412,7 +3354,7 @@ def health():
         }
         for email, _ in accounts()
     ]
-    thumbs = int(cache.remember("thumbs-bytes", 600, lambda: str(_dir_size(THUMBS)).encode()))
+    thumbs = int(cache.remember("thumbs-bytes", 600, lambda: str(_dir_size(config.THUMBS)).encode()))
     return {
         "version": VERSION,
         "gpmc": _dist_version("gpmc"),
@@ -3532,9 +3474,9 @@ def status_json():
     return {
         "version": VERSION,
         "host": HOST_NAME,
-        "platform": PLATFORM,
+        "platform": config.PLATFORM,
         "space": local_space(),
-        "auth": bool(PASSWORD),
+        "auth": bool(config.PASSWORD),
         # The time zone days and times are shown in: chosen in Settings, or the system default.
         "tz": {
             "name": timezone_name(st),
@@ -5928,7 +5870,7 @@ def _gone_target(path):
     shown = upload_folder_name()
     name = rel(p)
     if shown and name.startswith(shown + "/"):
-        other = UPLOAD_DIR / name.removeprefix(shown + "/")
+        other = config.UPLOAD_DIR / name.removeprefix(shown + "/")
         with contextlib.suppress(OSError):
             if other.is_file() and os.path.samefile(other, p) and os.access(other.parent, os.W_OK):
                 return other
@@ -8909,7 +8851,7 @@ def upload_folders():
     try:
         return sorted(
             e.name
-            for e in os.scandir(UPLOAD_DIR)
+            for e in os.scandir(config.UPLOAD_DIR)
             if e.is_dir() and not e.name.startswith(".") and not re.fullmatch(r"\d{4}", e.name)
         )
     except OSError:
@@ -8918,20 +8860,20 @@ def upload_folders():
 
 def upload_folder_name():
     """Where the Upload page's files show up among the backed-up folders (e.g. Photos/Uploads), or ""."""
-    if str(UPLOAD_DIR).startswith(str(MEDIA) + os.sep):
-        return rel(UPLOAD_DIR)
+    if str(config.UPLOAD_DIR).startswith(str(MEDIA) + os.sep):
+        return rel(config.UPLOAD_DIR)
     # Mounted separately (as on Umbrel): find the same folder inside the media folders.
     with contextlib.suppress(OSError):
         for top in list_top_folders():
-            candidate = MEDIA / top / UPLOAD_DIR.name
-            if candidate.is_dir() and os.path.samefile(candidate, UPLOAD_DIR):
-                return f"{top}/{UPLOAD_DIR.name}"
+            candidate = MEDIA / top / config.UPLOAD_DIR.name
+            if candidate.is_dir() and os.path.samefile(candidate, config.UPLOAD_DIR):
+                return f"{top}/{config.UPLOAD_DIR.name}"
     return ""
 
 
 def upload_info():
-    ready = UPLOAD_DIR.is_dir() and os.access(UPLOAD_DIR, os.W_OK)
-    free = shutil.disk_usage(UPLOAD_DIR).free if ready else 0
+    ready = config.UPLOAD_DIR.is_dir() and os.access(config.UPLOAD_DIR, os.W_OK)
+    free = shutil.disk_usage(config.UPLOAD_DIR).free if ready else 0
     shown = upload_folder_name()
     synced = bool(shown) and any(shown.split("/")[0] == top and acc for top, acc in folder_map().items())
     return {
@@ -8977,7 +8919,7 @@ def _upload_folder(when, folder=""):
     else:
         local = time.gmtime(when + get_settings()["tz_offset_min"] * 60)
         parts = [time.strftime("%Y", local), time.strftime("%m", local)]
-    d = UPLOAD_DIR
+    d = config.UPLOAD_DIR
     for part in parts:
         d = d / part
         if not d.exists():
@@ -9015,7 +8957,7 @@ def chunk_offset(upload_id):
     """Bytes already received for a resumable upload (0 if none)."""
     if not UPLOAD_ID.fullmatch(upload_id or ""):
         return 0
-    part = UPLOAD_DIR / CHUNKS / f"{upload_id}.part"
+    part = config.UPLOAD_DIR / CHUNKS / f"{upload_id}.part"
     return part.stat().st_size if part.exists() else 0
 
 
@@ -9031,7 +8973,7 @@ def receive_chunk(stream, length, upload_id, offset, total, name, mtime_ms=None,
         return problem
     if not 0 < length <= 64 * 1024**2 or offset + length > total or total > MAX_UPLOAD:
         return 400, {"ok": False, "error": "Bad piece"}
-    chunks = UPLOAD_DIR / CHUNKS
+    chunks = config.UPLOAD_DIR / CHUNKS
     chunks.mkdir(exist_ok=True)
     part = chunks / f"{upload_id}.part"
     have = part.stat().st_size if part.exists() else 0
@@ -9050,7 +8992,7 @@ def receive_chunk(stream, length, upload_id, offset, total, name, mtime_ms=None,
 
 
 def clean_chunks(max_age=2 * 86400):
-    d = UPLOAD_DIR / CHUNKS
+    d = config.UPLOAD_DIR / CHUNKS
     if d.is_dir():
         for f in d.glob("*.part"):
             if time.time() - f.stat().st_mtime > max_age:
@@ -9123,7 +9065,7 @@ def about():
         "started": STARTED,
         "uptime": time.time() - STARTED,
         "media": str(MEDIA),
-        "upload_dir": str(UPLOAD_DIR),
+        "upload_dir": str(config.UPLOAD_DIR),
         "interval_min": INTERVAL // 60,
     }
 
@@ -9191,7 +9133,7 @@ def host_allowed(host):
     own name as Host, so only IP addresses, single-word names, home-network and Tailscale names
     are answered. With a password (the page never has the sign-in) or on Umbrel (its own sign-in
     sits in front) the check is off."""
-    if PASSWORD or PLATFORM == "umbrel" or "*" in ALLOWED_HOSTS:
+    if config.PASSWORD or config.PLATFORM == "umbrel" or "*" in config.ALLOWED_HOSTS:
         return True
     host = (host or "").strip().lower()
     if not host:
@@ -9204,7 +9146,7 @@ def host_allowed(host):
         pass
     if "." not in name or name.endswith(LOCAL_SUFFIXES):
         return True
-    return any(name == h or (h.startswith(".") and name.endswith(h)) for h in ALLOWED_HOSTS)
+    return any(name == h or (h.startswith(".") and name.endswith(h)) for h in config.ALLOWED_HOSTS)
 
 
 SESSION_COOKIE = "gps_auth"
@@ -9212,11 +9154,11 @@ SESSION_COOKIE = "gps_auth"
 
 def session_token():
     """The sign-in cookie's value: changes when PASSWORD changes, so old sign-ins stop working."""
-    return hmac.new(PASSWORD.encode(), b"gp-sync sign-in", "sha256").hexdigest()
+    return hmac.new(config.PASSWORD.encode(), b"gp-sync sign-in", "sha256").hexdigest()
 
 
 def signed_in(headers):
-    if not PASSWORD:
+    if not config.PASSWORD:
         return True
     cookie = http.cookies.SimpleCookie()
     with contextlib.suppress(http.cookies.CookieError):
@@ -9231,7 +9173,7 @@ def signed_in(headers):
             given = base64.b64decode(value).decode().partition(":")[2]
         except (ValueError, UnicodeDecodeError):
             return False
-        return hmac.compare_digest(given.encode(), PASSWORD.encode())
+        return hmac.compare_digest(given.encode(), config.PASSWORD.encode())
     return False
 
 
@@ -9403,7 +9345,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             self.close_connection = True
             return False
-        if not PASSWORD or signed_in(self.headers):
+        if not config.PASSWORD or signed_in(self.headers):
             return True
         path = self.path.partition("?")[0]
         if self.command in ("GET", "HEAD") and path in ("/", "/index.html"):
@@ -9428,7 +9370,7 @@ class Handler(BaseHTTPRequestHandler):
     def sign_in(self, body):
         given = (urllib.parse.parse_qs(body).get("password") or [""])[0]
         self.send_response(303)
-        if PASSWORD and hmac.compare_digest(given.encode(), PASSWORD.encode()):
+        if config.PASSWORD and hmac.compare_digest(given.encode(), config.PASSWORD.encode()):
             self.send_header(
                 "Set-Cookie", f"{SESSION_COOKIE}={session_token()}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
             )
@@ -9442,7 +9384,7 @@ class Handler(BaseHTTPRequestHandler):
     def sign_out(self):
         self.send_response(303)
         self.send_header("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
-        self.send_header("Location", "login" if PASSWORD else "./")
+        self.send_header("Location", "login" if config.PASSWORD else "./")
         self.send_header("Content-Length", "0")
         self.end_headers()
 

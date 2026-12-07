@@ -2,6 +2,7 @@
 
 import time
 
+import config
 import sync
 
 
@@ -29,7 +30,7 @@ def test_each_process_has_its_own_days_hours_and_weekdays(clean_stats):
 
 
 def test_backend_has_its_own_version():
-    assert sync.BACKEND_VERSION and sync.about()["backend_version"] == sync.BACKEND_VERSION
+    assert config.BACKEND_VERSION and sync.about()["backend_version"] == config.BACKEND_VERSION
 
 
 def test_every_upload_counts_with_what_sent_it(clean_stats):
@@ -45,7 +46,7 @@ def test_every_upload_counts_with_what_sent_it(clean_stats):
     sync.sq(add, (now, "Photos/b.jpg", "photo", 300, 10, "failed", "a"))  # not sent
     sync.sq(add, (now, "Photos/Snapchat/m.mp4", "video", 900, 10, "uploaded", "a"))
     sync.q("INSERT INTO snap_items (path, manifest, mid, kind) VALUES (?, 'x', 'm', 'video')",
-           (str(sync.MEDIA / "Photos/Snapchat/m.mp4"),))  # fmt: skip
+           (str(config.MEDIA / "Photos/Snapchat/m.mp4"),))  # fmt: skip
     sync.q("""INSERT INTO reclaim (account, media_key, state, size, quota, uploaded_at)
               VALUES ('a', 'K', 'checking', 500, 500, ?)""", (now,))  # fmt: skip
     sync.q("""INSERT INTO reclaim (account, media_key, state, size, quota)

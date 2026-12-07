@@ -5,6 +5,7 @@ import json
 import pytest
 from helpers import FakeClient
 
+import config
 import sync
 
 SECOND = "androidId=abc&app=com.google.android.apps.photos&Email=two%40example.com&lang=en_US&Token=y"
@@ -66,7 +67,7 @@ def test_old_single_account_settings_still_work(two):
 
 
 def test_at_most_five_accounts(media):
-    for f in sync.ACCOUNTS_DIR.glob("*.auth"):
+    for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
     sync.meta_set("account_order", "[]")
     for n in range(5):
@@ -205,7 +206,7 @@ def test_a_copy_that_gave_up_counts_as_failed_not_waiting(two):
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 4])
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": KeyError("bad")}), [t for t in todo if len(t) == 5])
-    sync.q("UPDATE copies SET attempts=? WHERE account='two@example.com' AND status='failed'", (sync.MAX_ATTEMPTS,))
+    sync.q("UPDATE copies SET attempts=? WHERE account='two@example.com' AND status='failed'", (config.MAX_ATTEMPTS,))
     sync.scan()
     extra = next(a for a in sync.folder_report("", "folders", 30)["total"]["accounts"] if not a["main"])
     assert (extra["files"], extra["done"], extra["failed"], extra["waiting"]) == (1, 1, 1, 0)

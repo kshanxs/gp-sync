@@ -9,6 +9,7 @@ import pytest
 from helpers import post
 
 import cache
+import config
 import sync
 
 
@@ -110,7 +111,7 @@ def test_status_body_is_shared_and_refreshes_on_change(media):
 
 
 def test_scan_while_paused_counts_and_records_time(media):
-    sync.PAUSE_FILE.touch()
+    config.PAUSE_FILE.touch()
     try:
         sync.state["last_scan"] = 0
         sync.run_round()
@@ -118,11 +119,11 @@ def test_scan_while_paused_counts_and_records_time(media):
         assert sync.state["last_scan"] > 0
         assert sync.state["library"]["files"] == 3
     finally:
-        sync.PAUSE_FILE.unlink(missing_ok=True)
+        config.PAUSE_FILE.unlink(missing_ok=True)
 
 
 def test_scan_without_account_is_setup(media):
-    for f in sync.ACCOUNTS_DIR.glob("*.auth"):
+    for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
     sync.state["last_scan"] = 0
     sync.run_round()
@@ -169,7 +170,7 @@ def test_thumbnails_are_made_ahead_of_time(media, monkeypatch):
     sync._thumbs_checked.clear()
     monkeypatch.setitem(sync.state, "phase", "idle")
     assert sync.thumb_some() == 1
-    assert sync.media.thumb_path(sync.THUMBS, path, st.st_mtime).exists()
+    assert sync.media.thumb_path(config.THUMBS, path, st.st_mtime).exists()
     assert sync.thumb_some() == 0  # nothing left
 
 
@@ -206,9 +207,9 @@ def test_manifest_is_installable(server):
 def test_pause_then_scan_keeps_paused(server, media):
     post(server + "/api/pause")
     try:
-        assert sync.PAUSE_FILE.exists()
+        assert config.PAUSE_FILE.exists()
         post(server + "/api/sync")
         sync.run_round()
         assert json.loads(get(server, "/api/status")[2])["phase"] == "paused"
     finally:
-        sync.PAUSE_FILE.unlink(missing_ok=True)
+        config.PAUSE_FILE.unlink(missing_ok=True)

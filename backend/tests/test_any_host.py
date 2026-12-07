@@ -10,6 +10,7 @@ import urllib.request
 
 from helpers import FAKE_AUTH
 
+import config
 import sync
 
 
@@ -23,12 +24,12 @@ def get(server, path, auth=None):
 
 
 def test_status_says_what_the_machine_is_called(media):
-    assert json.loads(sync.status_body())["host"] == sync.HOST_NAME == "this server"
+    assert json.loads(sync.status_body())["host"] == config.HOST_NAME == "this server"
 
 
 def test_platform_is_generic_unless_set(media):
     body = json.loads(sync.status_body())
-    assert body["platform"] == sync.PLATFORM == "docker"
+    assert body["platform"] == config.PLATFORM == "docker"
     space = body["space"]
     assert space["media"]["total"] >= space["media"]["free"] > 0
     assert space["data"] and isinstance(space["same"], bool)
@@ -41,7 +42,7 @@ def test_excluded_folders_are_not_backed_up(media, monkeypatch):
     (media / "Photos" / "keep.jpg").write_bytes(b"k" * 10)
     names = {os.path.basename(p) for p, *_ in sync.scan()}
     assert "keep.jpg" in names and "x.jpg" not in names
-    monkeypatch.setattr(sync, "EXCLUDE", ("keep.*",))
+    monkeypatch.setattr(config, "EXCLUDE", ("keep.*",))
     names = {os.path.basename(p) for p, *_ in sync.scan()}
     assert "keep.jpg" not in names and "x.jpg" in names
 
@@ -50,13 +51,13 @@ def test_any_folder_names_are_backed_up(media, monkeypatch):
     """An Immich library or any other folder: with no Photos/Videos folder, everything counts."""
     tops = ["Immich", "Phone"]
     assert set(sync.folder_map(tops=tops).values()) == {"test@example.com"}
-    monkeypatch.setattr(sync, "DEFAULT_FOLDERS", ("Phone",))
+    monkeypatch.setattr(config, "DEFAULT_FOLDERS", ("Phone",))
     m = sync.folder_map(tops=tops)
     assert m["Phone"] == "test@example.com" and m["Immich"] == ""
 
 
 def test_password_protects_everything(server, media, monkeypatch):
-    monkeypatch.setattr(sync, "PASSWORD", "s3cret")
+    monkeypatch.setattr(config, "PASSWORD", "s3cret")
     assert get(server, "/api/status")[0] == 401
     assert get(server, "/api/status", "any:wrong")[0] == 401
     code, body = get(server, "/api/status", "me:s3cret")  # scripts: curl -u any:PASSWORD
@@ -67,7 +68,7 @@ def test_sign_in_page_and_cookie(server, media, monkeypatch):
     import http.client
     import urllib.parse
 
-    monkeypatch.setattr(sync, "PASSWORD", "s3cret")
+    monkeypatch.setattr(config, "PASSWORD", "s3cret")
     monkeypatch.setattr(sync, "WRONG_PASSWORD_DELAY", 0)
     host = urllib.parse.urlsplit(server).netloc
 
@@ -90,7 +91,7 @@ def test_sign_in_page_and_cookie(server, media, monkeypatch):
     assert call("GET", "/api/status", cookie=jar)[0] == 200
     assert call("GET", "/", cookie=jar)[0] == 200
     assert "Max-Age=0" in call("POST", "/logout", cookie=jar)[2]
-    monkeypatch.setattr(sync, "PASSWORD", "changed")  # a new password ends old sign-ins
+    monkeypatch.setattr(config, "PASSWORD", "changed")  # a new password ends old sign-ins
     assert call("GET", "/api/status", cookie=jar)[0] == 401
 
 
@@ -101,11 +102,11 @@ def test_no_password_by_default(server, media):
 def test_upload_folder_is_found_among_media_folders(media, monkeypatch, tmp_path):
     inside = media / "Photos" / "Uploads"
     inside.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(sync, "UPLOAD_DIR", inside)
+    monkeypatch.setattr(config, "UPLOAD_DIR", inside)
     assert sync.upload_folder_name() == "Photos/Uploads"
     elsewhere = tmp_path / "Uploads"
     elsewhere.mkdir()
-    monkeypatch.setattr(sync, "UPLOAD_DIR", elsewhere)
+    monkeypatch.setattr(config, "UPLOAD_DIR", elsewhere)
     assert sync.upload_folder_name() == ""  # not inside a backed-up folder
     assert sync.upload_info()["synced"] is False
 
@@ -173,17 +174,17 @@ def test_a_rebinding_page_cannot_read_anything(server, media):
 
 
 def test_allowed_hosts_adds_names_and_star_turns_the_check_off(server, media, monkeypatch):
-    monkeypatch.setattr(sync, "ALLOWED_HOSTS", ("photos.example.com", ".mydomain.net"))
+    monkeypatch.setattr(config, "ALLOWED_HOSTS", ("photos.example.com", ".mydomain.net"))
     assert _get_as(server, "photos.example.com") == 200
     assert _get_as(server, "gp.mydomain.net:443") == 200
     assert _get_as(server, "evil.example") == 403
-    monkeypatch.setattr(sync, "ALLOWED_HOSTS", ("*",))
+    monkeypatch.setattr(config, "ALLOWED_HOSTS", ("*",))
     assert _get_as(server, "evil.example") == 200
 
 
 def test_host_check_is_off_with_a_password_or_on_umbrel(server, media, monkeypatch):
-    monkeypatch.setattr(sync, "PLATFORM", "umbrel")  # Umbrel's own sign-in sits in front
+    monkeypatch.setattr(config, "PLATFORM", "umbrel")  # Umbrel's own sign-in sits in front
     assert _get_as(server, "evil.example") == 200
-    monkeypatch.setattr(sync, "PLATFORM", "docker")
-    monkeypatch.setattr(sync, "PASSWORD", "s3cret")  # a rebinding page never has the sign-in
+    monkeypatch.setattr(config, "PLATFORM", "docker")
+    monkeypatch.setattr(config, "PASSWORD", "s3cret")  # a rebinding page never has the sign-in
     assert _get_as(server, "photos.example.com", auth="me:s3cret") == 200

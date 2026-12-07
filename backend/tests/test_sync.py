@@ -9,6 +9,7 @@ import pytest
 import requests
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
+import config
 import sync
 
 # --- gpmc contract: sync.py relies on these internals, so updates must keep them.
@@ -104,7 +105,7 @@ def test_outage_does_not_use_up_retries(media):
 
 
 def test_gives_up_after_max_attempts(media):
-    for _ in range(sync.MAX_ATTEMPTS):
+    for _ in range(config.MAX_ATTEMPTS):
         todo = [t for t in sync.scan() if Path(t[0]).name == "a.jpg"]
         sync.upload_all(FakeClient({"a.jpg": KeyError("bad")}), todo)
     assert "a.jpg" not in [Path(p).name for p, *_ in sync.scan()]
@@ -137,11 +138,11 @@ def test_auth_saved_privately(server):
 
 
 def test_pause_toggles(server):
-    sync.PAUSE_FILE.unlink(missing_ok=True)
+    config.PAUSE_FILE.unlink(missing_ok=True)
     post(server + "/api/pause")
-    assert sync.PAUSE_FILE.exists()
+    assert config.PAUSE_FILE.exists()
     post(server + "/api/pause")
-    assert not sync.PAUSE_FILE.exists()
+    assert not config.PAUSE_FILE.exists()
 
 
 def test_network_counters():
@@ -181,7 +182,7 @@ def test_history_window(clean_stats):
 def test_backfill_from_existing_uploads(clean_stats, media):
     t = time_at("2026-10-01 12:00")
     for name, status in (("a.jpg", "uploaded"), ("c.mp4", "uploaded"), ("b.HEIC", "exists")):
-        path = next(str(p) for p in sync.MEDIA.rglob(name))
+        path = next(str(p) for p in config.MEDIA.rglob(name))
         sync.q(
             "INSERT OR REPLACE INTO files (path,size,mtime,status,media_key,error,attempts,updated)"
             " VALUES (?,?,?,?,?,?,0,?)",

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
+import config
 import sync
 
 OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
@@ -24,8 +25,8 @@ def names(todo):
 
 
 def test_default_folders_are_photos_and_videos(media):
-    (sync.MEDIA / "Downloads").mkdir(exist_ok=True)
-    (sync.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
+    (config.MEDIA / "Downloads").mkdir(exist_ok=True)
+    (config.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
     fmap = sync.folder_map()
     assert fmap["Photos"] == fmap["Videos"] == "test@example.com"
     assert fmap["Downloads"] == ""
@@ -34,8 +35,8 @@ def test_default_folders_are_photos_and_videos(media):
 
 
 def test_choose_folders(media):
-    (sync.MEDIA / "Downloads").mkdir(exist_ok=True)
-    (sync.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
+    (config.MEDIA / "Downloads").mkdir(exist_ok=True)
+    (config.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
     sync.update_settings({"folders": {"Downloads": "test@example.com", "Photos": "", "Videos": ""}})
     assert names(sync.scan()) == ["movie.mp4"]
     sync.update_settings({"folders": {"Downloads": "nobody@example.com"}})  # unknown account: skipped
@@ -70,14 +71,14 @@ def test_replacing_a_login_keeps_account_order(media):
 
 
 def test_legacy_login_becomes_first_account(media):
-    for f in sync.ACCOUNTS_DIR.glob("*.auth"):
+    for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
-    sync.LEGACY_AUTH_FILE.write_text(FAKE_AUTH)
+    config.LEGACY_AUTH_FILE.write_text(FAKE_AUTH)
     sync.q("INSERT OR REPLACE INTO files (path,size,mtime,status) VALUES ('/x/old.jpg',1,1,'uploaded')")
     sync.migrate_accounts()
     assert [a for a, _ in sync.accounts()] == ["test@example.com"]
     assert sync.q("SELECT account FROM files WHERE path='/x/old.jpg'") == [("test@example.com",)]
-    sync.LEGACY_AUTH_FILE.unlink()
+    config.LEGACY_AUTH_FILE.unlink()
 
 
 def test_accounts_api(server, media):
@@ -91,7 +92,7 @@ def test_accounts_api(server, media):
 
 def test_account_file_named_differently(server, media):
     # A login file whose name is not the email inside it: Health still loads and Remove deletes it.
-    odd = sync.ACCOUNTS_DIR / "renamed.auth"
+    odd = config.ACCOUNTS_DIR / "renamed.auth"
     odd.write_text(OTHER_AUTH)
     with urllib.request.urlopen(server + "/api/health") as r:
         accs = {a["email"]: a for a in json.load(r)["accounts"]}
@@ -186,7 +187,7 @@ def test_settings_api(server, media):
     ],
 )
 def test_album_name(name, mode, album):
-    assert sync.album_name(str(sync.MEDIA / name), mode) == album
+    assert sync.album_name(str(config.MEDIA / name), mode) == album
 
 
 class FakeApi:
@@ -231,7 +232,7 @@ def test_file_search(server, media):
 def test_thumbnails(server, media):
     from PIL import Image
 
-    Image.new("RGB", (1200, 800), "orange").save(sync.MEDIA / "Photos" / "big.jpg", quality=90)
+    Image.new("RGB", (1200, 800), "orange").save(config.MEDIA / "Photos" / "big.jpg", quality=90)
     with urllib.request.urlopen(server + "/api/thumb?path=Photos/big.jpg") as r:
         assert r.headers["Content-Type"] == "image/webp"
         thumb = Image.open(__import__("io").BytesIO(r.read()))
@@ -253,7 +254,7 @@ def test_video_thumbnail_is_a_frame_of_the_video(media):
     import av
     from PIL import Image
 
-    path = sync.MEDIA / "Videos" / "clip.mp4"
+    path = config.MEDIA / "Videos" / "clip.mp4"
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=10)
         stream.width, stream.height, stream.pix_fmt = 160, 90, "yuv420p"
@@ -342,7 +343,7 @@ def test_alert_events(media, monkeypatch):
     sent = []
     monkeypatch.setattr(sync.notify, "send", lambda cfg, title, message, tags="", on_done=None: sent.append(title))
     sync.update_settings({"notify": {"ntfy_url": "https://ntfy.sh/x", "round_min": 2, "on_gave_up": True}})
-    for _ in range(sync.MAX_ATTEMPTS):
+    for _ in range(config.MAX_ATTEMPTS):
         todo = [t for t in sync.scan() if Path(t[0]).name == "c.mp4"]
         sync.upload_all(FakeClient({"c.mp4": KeyError("bad")}), todo)
     assert sent.count("GP Sync: gave up on a file") == 1
@@ -401,7 +402,7 @@ def test_health(server, media, monkeypatch):
 
 
 def test_duplicate_finder(media):
-    (sync.MEDIA / "Photos" / "copy.jpg").write_bytes(b"x" * 100)  # same bytes as trip/a.jpg
+    (config.MEDIA / "Photos" / "copy.jpg").write_bytes(b"x" * 100)  # same bytes as trip/a.jpg
     sync.upload_all(
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading", "copy.jpg": "skipped"}),
         sync.scan(),
@@ -412,7 +413,7 @@ def test_duplicate_finder(media):
 
 
 def test_hasher_fingerprints_old_uploads(media):
-    path = str(sync.MEDIA / "Photos" / "trip" / "a.jpg")
+    path = str(config.MEDIA / "Photos" / "trip" / "a.jpg")
     st = Path(path).stat()
     sync.q(
         "INSERT INTO files (path,size,mtime,status,account) VALUES (?,?,?,'uploaded','test@example.com')",
@@ -632,7 +633,7 @@ def test_overview_only_counts_backed_up_folders(media):
 def test_priority_folders_upload_first(media):
     (media / "Photos" / "zz-phone").mkdir()
     (media / "Photos" / "zz-phone" / "z.jpg").write_bytes(b"z" * 10)
-    names = lambda todo: [sync.rel(p) for p, *_ in todo]  # noqa: E731
+    names = lambda todo: [config.rel(p) for p, *_ in todo]  # noqa: E731
     assert names(sync.scan())[0] != "Photos/zz-phone/z.jpg"  # usual order: by folder name
     st = sync.update_settings({"priority": ["Photos/zz-phone", "../etc", "Photos/zz-phone", "Videos"]})
     assert st["priority"] == ["Photos/zz-phone", "Videos"]  # unsafe and repeated ones dropped
@@ -645,9 +646,9 @@ def test_priority_change_reorders_a_running_round(media):
     todo = sync.scan()
     seen = []
     queue = sync.UploadQueue(todo)
-    seen.append(sync.rel(next(queue)[0]))
+    seen.append(config.rel(next(queue)[0]))
     sync.update_settings({"priority": ["Videos"]})  # changed while uploading
-    seen += [sync.rel(item[0]) for item in queue]
+    seen += [config.rel(item[0]) for item in queue]
     assert seen[1] == "Videos/c.mp4" and len(seen) == len(todo)
     sync.update_settings({"priority": []})
 

@@ -12,6 +12,7 @@ from gpmc.db import Storage
 from helpers import post
 from test_free_storage import item
 
+import config
 import sync
 
 MAIN, TWO = "test@example.com", "two@example.com"
@@ -25,7 +26,7 @@ def dedup(name):
 
 
 def sent(name, account=MAIN, key=None, when=1000.0, table="files"):
-    p = str(sync.MEDIA / name)
+    p = str(config.MEDIA / name)
     st = os.stat(p)
     if table == "files":
         sync.q(
@@ -98,7 +99,7 @@ def gone(media, tmp_path, monkeypatch):
     yield
     for t in tables:
         sync.q(f"DELETE FROM {t}")
-    for f in sync.ACCOUNTS_DIR.glob("*.auth"):
+    for f in config.ACCOUNTS_DIR.glob("*.auth"):
         if "two" in f.name:
             f.unlink()
 
@@ -153,14 +154,14 @@ def test_deleted_in_one_account_is_listed_with_the_accounts_that_still_have_it(g
 
 def test_files_being_replaced_in_google_are_not_listed(gone):
     library(MAIN, item("A", data=DATA[A]))
-    sync.sq("INSERT INTO media_dates (path, fix) VALUES (?, 'in_google')", (str(sync.MEDIA / B),))
+    sync.sq("INSERT INTO media_dates (path, fix) VALUES (?, 'in_google')", (str(config.MEDIA / B),))
     sync.q("INSERT INTO reclaim (account, media_key, dedup_key, state) VALUES (?, 'X', ?, 'downloading')",
            (MAIN, dedup(C)))  # fmt: skip
     assert names() == []
 
 
 def test_live_photo_halves_follow_their_motion_photo(gone):
-    still, mov = str(sync.MEDIA / B), str(sync.MEDIA / C)
+    still, mov = str(config.MEDIA / B), str(config.MEDIA / C)
     sync.q("INSERT INTO live_fix (still, account, mov, state, new_key, new_dedup, old_still, old_mov) "
            "VALUES (?,?,?,'done','M','MD',?,?)", (still, MAIN, mov, dedup(B), dedup(C)))  # fmt: skip
     # GP Sync trashed the old separate items itself; the motion photo is there: not listed.
@@ -187,7 +188,7 @@ def test_items_the_live_photo_fix_trashed_before_it_kept_a_record_are_recognised
 
 
 def test_a_snapchat_memory_is_found_by_any_copy_google_keeps(gone):
-    p = str(sync.MEDIA / C)
+    p = str(config.MEDIA / C)
     everything_but(C)
     library(MAIN, item("A", data=DATA[A]), item("B", data=DATA[B]), item("KEPT", data=b"kept copy"))
     sync.q("INSERT INTO snap_items (path, state, google_key) VALUES (?, 'done', 'KEPT')", (p,))
@@ -202,8 +203,8 @@ def test_a_snapchat_memory_is_found_by_any_copy_google_keeps(gone):
 def test_never_uploaded_again_by_any_sync(gone):
     everything_but(C)
     sync.gone_check()
-    assert sync.q("SELECT account FROM gone_seen WHERE path=?", (str(sync.MEDIA / C),)) == [(MAIN,)]
-    sync.q("DELETE FROM files WHERE path=?", (str(sync.MEDIA / C),))  # even with no upload record
+    assert sync.q("SELECT account FROM gone_seen WHERE path=?", (str(config.MEDIA / C),)) == [(MAIN,)]
+    sync.q("DELETE FROM files WHERE path=?", (str(config.MEDIA / C),))  # even with no upload record
     sync.save_account(SECOND)
     sync.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]}})  # a new account too
     todo = sync.scan()
@@ -219,7 +220,7 @@ def test_noticed_once_logged_and_forgotten_when_restored(gone, monkeypatch):
     sync.gone_check()
     assert logged == [("gone", f"{C} was deleted in Google Photos ({MAIN})")]
     assert sync.state["gone"] == 1
-    (sync.MEDIA / B).unlink()  # gone here and in Google: nothing to note
+    (config.MEDIA / B).unlink()  # gone here and in Google: nothing to note
     everything_but(B, C)
     sync.gone_check()
     assert [m for _, m in logged if "b.HEIC" in m] == []
@@ -243,9 +244,9 @@ def test_delete_removes_the_file_and_forgets_it(gone, server):
     r = json.loads(body)
     assert status == 200 and r["deleted"] == 1 and r["bytes"] == 300
     assert [f["path"] for f in r["failed"]] == [A]  # Google still has it: never deleted
-    assert not (sync.MEDIA / C).exists() and (sync.MEDIA / A).exists()
-    assert not sync.q("SELECT 1 FROM files WHERE path=?", (str(sync.MEDIA / C),))
-    assert not sync.q("SELECT 1 FROM gone_seen WHERE path=?", (str(sync.MEDIA / C),))
+    assert not (config.MEDIA / C).exists() and (config.MEDIA / A).exists()
+    assert not sync.q("SELECT 1 FROM files WHERE path=?", (str(config.MEDIA / C),))
+    assert not sync.q("SELECT 1 FROM gone_seen WHERE path=?", (str(config.MEDIA / C),))
 
 
 def test_delete_in_the_other_accounts_too(gone, monkeypatch):
@@ -257,9 +258,9 @@ def test_delete_in_the_other_accounts_too(gone, monkeypatch):
     r = sync.gone_delete([C], local=False, google=True, make_client=lambda a: client)
     assert r["trashed"] == 1 and r["deleted"] == 0 and not r["failed"]
     assert client.api.trashed == [[dedup(C)]]
-    assert (sync.MEDIA / C).exists()
+    assert (config.MEDIA / C).exists()
     assert sync.q("SELECT account, state, by_gp FROM gone_seen WHERE path=? ORDER BY account",
-                  (str(sync.MEDIA / C),)) == [(MAIN, "trash", 0), (TWO, "trash", 1)]  # fmt: skip
+                  (str(config.MEDIA / C),)) == [(MAIN, "trash", 0), (TWO, "trash", 1)]  # fmt: skip
     # The next library read shows it in the Trash there: noted, not logged as deleted by the user.
     logged = []
     monkeypatch.setattr(sync, "log", lambda msg, kind="info", name=None: logged.append(msg))
@@ -278,7 +279,7 @@ def test_a_google_error_leaves_the_file_here(gone):
 
     r = sync.gone_delete([C], local=True, google=True, make_client=broken)
     assert r["deleted"] == 0 and "Google said no" in r["failed"][0]["error"]
-    assert (sync.MEDIA / C).exists()
+    assert (config.MEDIA / C).exists()
 
 
 def test_a_read_only_folder_is_reported_and_left_alone(gone, monkeypatch):
@@ -289,26 +290,26 @@ def test_a_read_only_folder_is_reported_and_left_alone(gone, monkeypatch):
     assert not i["writable"]
     r = sync.gone_delete([C])
     assert r["deleted"] == 0 and "read-only" in r["failed"][0]["error"]
-    assert (sync.MEDIA / C).exists()
+    assert (config.MEDIA / C).exists()
 
 
 def test_the_upload_folder_is_used_when_the_photo_folder_is_read_only(gone, tmp_path, monkeypatch):
     # As on Umbrel: the media folder is read-only, the same upload folder is mounted writable.
     up = tmp_path / "uploads"
     up.mkdir()
-    (sync.MEDIA / "Photos" / "Uploads").mkdir(parents=True, exist_ok=True)
-    f = sync.MEDIA / "Photos" / "Uploads" / "d.jpg"
+    (config.MEDIA / "Photos" / "Uploads").mkdir(parents=True, exist_ok=True)
+    f = config.MEDIA / "Photos" / "Uploads" / "d.jpg"
     f.write_bytes(b"d")
     os.link(f, up / "d.jpg")
-    monkeypatch.setattr(sync, "UPLOAD_DIR", up)
+    monkeypatch.setattr(config, "UPLOAD_DIR", up)
     monkeypatch.setattr(sync, "upload_folder_name", lambda: "Photos/Uploads")
     real = os.access
     monkeypatch.setattr(
         sync.os, "access",
-        lambda p, mode, **k: False if mode == os.W_OK and str(sync.MEDIA) in str(p) else real(p, mode, **k),
+        lambda p, mode, **k: False if mode == os.W_OK and str(config.MEDIA) in str(p) else real(p, mode, **k),
     )  # fmt: skip
     assert sync._gone_target(str(f)) == up / "d.jpg"
-    assert sync._gone_target(str(sync.MEDIA / C)) is None
+    assert sync._gone_target(str(config.MEDIA / C)) is None
 
 
 def test_keep_hides_it_still_never_uploads_and_can_be_undone(gone, server):
@@ -368,10 +369,10 @@ def test_trashed_right_before_gp_syncs_own_deleted_line_is_gp_syncs(gone):
 
 def test_a_copy_of_a_joined_live_photo_is_gp_syncs(gone):
     # b.HEIC is one Live Photo GP Sync joined; c.mp4 carries the same Apple content ID (a second copy).
-    still = str(sync.MEDIA / B)
+    still = str(config.MEDIA / B)
     sync.q("INSERT INTO live_fix (still, account, mov, state, new_key, new_dedup) VALUES (?,?,?,'done','M','MD')",
-           (still, MAIN, str(sync.MEDIA / "x.mov")))  # fmt: skip
-    sync.q("INSERT OR REPLACE INTO live_ids (path, cid) VALUES (?, 'CID'), (?, 'CID')", (still, str(sync.MEDIA / C)))
+           (still, MAIN, str(config.MEDIA / "x.mov")))  # fmt: skip
+    sync.q("INSERT OR REPLACE INTO live_ids (path, cid) VALUES (?, 'CID'), (?, 'CID')", (still, str(config.MEDIA / C)))
     library(MAIN, item(f"K-{A}", data=DATA[A]), item("M", data=b"motion"),
             item(f"K-{C}", data=DATA[C], trash_timestamp=TRASHED_MS))  # fmt: skip
     assert names() == []
@@ -380,7 +381,7 @@ def test_a_copy_of_a_joined_live_photo_is_gp_syncs(gone):
 
 def test_notes_from_before_that_never_saw_the_trash_are_dropped(gone):
     sync.q("INSERT INTO gone_seen (path, account, state, trash, seen, by_gp) VALUES (?,?,'deleted',0,1,0)",
-           (str(sync.MEDIA / C), MAIN))  # fmt: skip
+           (str(config.MEDIA / C), MAIN))  # fmt: skip
     sync.meta_set("gone_trash_only", "")
     sync.gone_migrate()
     everything_but(emptied=(C,))

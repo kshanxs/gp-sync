@@ -10,6 +10,7 @@ import urllib.request
 import pytest
 from helpers import FAKE_AUTH, post
 
+import config
 import media
 import sync
 
@@ -18,9 +19,9 @@ OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
 
 @pytest.fixture
 def uploads(media, monkeypatch):
-    sync.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(sync, "_owned", lambda p: None)
-    return sync.UPLOAD_DIR
+    return config.UPLOAD_DIR
 
 
 # --- upload hours in time zones that are not whole hours from UTC
@@ -51,7 +52,7 @@ def test_last_piece_cannot_switch_to_another_file_type(uploads):
 
 
 def test_upload_is_kept_when_the_known_copy_was_deleted(server, uploads):
-    gone = sync.MEDIA / "Photos" / "deleted.jpg"
+    gone = config.MEDIA / "Photos" / "deleted.jpg"
     sync.q(
         "INSERT INTO files (path,size,mtime,status,attempts,updated,sha1) VALUES (?,?,?,'uploaded',0,0,?)",
         (str(gone), 4, 0, hashlib.sha1(b"same").hexdigest()),
@@ -65,7 +66,7 @@ def test_upload_is_kept_when_the_known_copy_was_deleted(server, uploads):
 
 
 def test_new_login_replaces_one_saved_under_another_file_name(media):
-    odd = sync.ACCOUNTS_DIR / "renamed.auth"
+    odd = config.ACCOUNTS_DIR / "renamed.auth"
     odd.write_text(OTHER_AUTH.replace("Token=x", "Token=old"))
     assert sync.save_account(OTHER_AUTH.replace("Token=x", "Token=new")) == "family@example.com"
     assert not odd.exists()
@@ -85,7 +86,8 @@ def test_removed_account_has_no_login_warning(media):
 def test_file_search_and_folder_filter_are_literal(media):
     for name in ("Photos/My_Trip/a.jpg", "Photos/MyXTrip/b.jpg", "Photos/100%/c.jpg", "Photos/1000/d.jpg"):
         sync.q(
-            "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,1,1,'uploaded',1)", (str(sync.MEDIA / name),)
+            "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,1,1,'uploaded',1)",
+            (str(config.MEDIA / name),),
         )
     assert [i["name"] for i in sync.list_files(folder="Photos/My_Trip")["items"]] == ["Photos/My_Trip/a.jpg"]
     assert [i["name"] for i in sync.list_files(query="100%")["items"]] == ["Photos/100%/c.jpg"]

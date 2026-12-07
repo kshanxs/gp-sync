@@ -21,6 +21,7 @@ from http.server import ThreadingHTTPServer  # noqa: E402
 import pytest  # noqa: E402
 from helpers import FAKE_AUTH  # noqa: E402
 
+import config  # noqa: E402
 import sync  # noqa: E402
 
 
@@ -30,11 +31,11 @@ def media():
     sync.q("DELETE FROM meta WHERE k='settings'")
     # One upload at a time, so tests can rely on the order (test_parallel_uploads covers several).
     sync.update_settings({"upload_workers": 1})
-    sync.PAUSE_FILE.unlink(missing_ok=True)
-    for f in sync.ACCOUNTS_DIR.glob("*.auth"):
+    config.PAUSE_FILE.unlink(missing_ok=True)
+    for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
     sync.save_account(FAKE_AUTH)
-    root = sync.MEDIA
+    root = config.MEDIA
     for p in root.rglob("*"):
         if p.is_file():
             p.unlink()

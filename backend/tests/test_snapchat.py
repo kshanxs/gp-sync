@@ -14,6 +14,7 @@ from gpmc.models import MediaItem
 from helpers import post
 from test_dates import ACC, DAY, GpmcLike
 
+import config
 import snapchat
 import sync
 
@@ -47,7 +48,7 @@ def marked(data, box):
 
 
 def put(name, data, mtime=T):
-    p = sync.MEDIA / name
+    p = config.MEDIA / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)
     os.utime(p, (mtime, mtime))
@@ -82,7 +83,7 @@ def manifest(folder, items, export=None):
         "export": export or {"memories": len(items) + 2, "found": len(items), "missing": 2},
         "items": items,
     }
-    (sync.MEDIA / folder / snapchat.MANIFEST).write_text(json.dumps(data))
+    (config.MEDIA / folder / snapchat.MANIFEST).write_text(json.dumps(data))
 
 
 @pytest.fixture
@@ -100,10 +101,10 @@ def snaps(media, tmp_path, monkeypatch):
     monkeypatch.setattr(snapchat, "SHAPE_MEMORIES", 1)  # a handful of test memories still get searched by look
     monkeypatch.setattr(sync, "SNAP_PRINT_GAP", 0)
     monkeypatch.setitem(sync.state, "phase", "idle")
-    for p in list(sync.MEDIA.rglob("*")):
+    for p in list(config.MEDIA.rglob("*")):
         if p.is_file():
             p.unlink()
-    return sync.MEDIA
+    return config.MEDIA
 
 
 def library(*items):
@@ -356,7 +357,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     monkeypatch.setattr(sync, "_download", download)
 
     todo = {p for p, *_ in sync.scan()}
-    snap_files = {str(sync.MEDIA / "Photos/Snapchat" / e[0]) for e in entries}
+    snap_files = {str(config.MEDIA / "Photos/Snapchat" / e[0]) for e in entries}
     assert not todo & snap_files  # memories never go up as they are
     assert str(local_d) in todo  # not known as a copy yet
 
@@ -412,7 +413,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     # Backed up: nothing goes up again, not the memories nor the copies they stand in for.
     assert not {p for p, *_ in sync.scan()} & (snap_files | {str(local_b), str(local_d)})
     files = dict(sync.q("SELECT path, status FROM files"))
-    assert files[str(local_d)] == "exists" and files[str(sync.MEDIA / "Photos/Snapchat/2023/a.jpg")] == "exists"
+    assert files[str(local_d)] == "exists" and files[str(config.MEDIA / "Photos/Snapchat/2023/a.jpg")] == "exists"
     # The page's list comes from the API.
     with urllib.request.urlopen(f"{server}/api/snapchat?action=replace") as resp:
         page = json.loads(resp.read())
@@ -450,13 +451,13 @@ def test_a_changed_list_is_read_again_and_gone_files_leave(snaps):
     entry = {"kind": "photo", "taken": T, "width": 90, "height": 160}
     manifest("Photos/Snapchat", [{**entry, "file": "a.jpg", "id": "a", "sha1": sha(a)}])
     sync.scan()
-    assert sync._snap["paths"] == {str(sync.MEDIA / "Photos/Snapchat/a.jpg")}
+    assert sync._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/a.jpg")}
     put("Photos/Snapchat/b.jpg", b, T)
-    (sync.MEDIA / "Photos/Snapchat/a.jpg").unlink()
+    (config.MEDIA / "Photos/Snapchat/a.jpg").unlink()
     manifest("Photos/Snapchat", [{**entry, "file": "b.jpg", "id": "b", "sha1": sha(b)}])
-    os.utime(sync.MEDIA / "Photos/Snapchat" / snapchat.MANIFEST, (T + 5, T + 5))  # a new modified time
+    os.utime(config.MEDIA / "Photos/Snapchat" / snapchat.MANIFEST, (T + 5, T + 5))  # a new modified time
     sync.scan()
-    assert sync._snap["paths"] == {str(sync.MEDIA / "Photos/Snapchat/b.jpg")}
+    assert sync._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/b.jpg")}
 
 
 def test_video_thumbnail_comes_from_its_poster(snaps):
@@ -477,19 +478,19 @@ def test_nothing_in_an_export_folder_goes_up_until_it_is_listed(snaps):
     put("Photos/Memories/2024/b.jpg", fresh, T)  # written, not listed yet
     put("Photos/trip/c.jpg", other, T)
     manifest("Photos/Memories", [{"file": "a.jpg", "id": "a", "kind": "photo", "taken": T, "sha1": sha(listed)}])
-    (sync.MEDIA / "Photos/Memories" / snapchat.RUNNING).write_text("123")
-    todo = {sync.rel(p) for p, *_ in sync.scan()}
+    (config.MEDIA / "Photos/Memories" / snapchat.RUNNING).write_text("123")
+    todo = {config.rel(p) for p, *_ in sync.scan()}
     assert todo == {"Photos/trip/c.jpg"}
     assert sync.state["snap_exporting"] == ["Photos/Memories"] and sync.state["snap_held"] == 1
     # Done: the marker goes, and b is still held until the list names it.
-    (sync.MEDIA / "Photos/Memories" / snapchat.RUNNING).unlink()
-    assert {sync.rel(p) for p, *_ in sync.scan()} == {"Photos/trip/c.jpg"}
+    (config.MEDIA / "Photos/Memories" / snapchat.RUNNING).unlink()
+    assert {config.rel(p) for p, *_ in sync.scan()} == {"Photos/trip/c.jpg"}
     r = sync.snapchat_report(ACC)
     assert r["held"] == 1 and r["exporting"] == []
     # A folder the script is only starting on (no list yet) is held too.
     put("Videos/Snap/x.mp4", b"\0\0\0\x18ftypmp42 v", T)
-    (sync.MEDIA / "Videos/Snap" / snapchat.RUNNING).write_text("1")
-    assert "Videos/Snap/x.mp4" not in {sync.rel(p) for p, *_ in sync.scan()}
+    (config.MEDIA / "Videos/Snap" / snapchat.RUNNING).write_text("1")
+    assert "Videos/Snap/x.mp4" not in {config.rel(p) for p, *_ in sync.scan()}
 
 
 def test_quick_album_work_never_waits_behind_slow_work(snaps, monkeypatch):

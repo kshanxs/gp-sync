@@ -9,6 +9,7 @@ import pytest
 from gpmc.db import Storage
 from gpmc.models import MediaItem
 
+import config
 import sync
 
 ACC = "test@example.com"
@@ -584,7 +585,7 @@ def test_paused_account_starts_nothing(library):
 def test_pause_everything_sets_each_jobs_pause(library):
     # Overview's Pause everything pauses every job on its own; the uploads pause alone doesn't.
     sync.reclaim_queue(ACC, ["BIG"])
-    sync.PAUSE_FILE.touch()
+    config.PAUSE_FILE.touch()
     try:
         assert not sync.all_paused()
         sync.pause_all(True)
@@ -593,22 +594,22 @@ def test_pause_everything_sets_each_jobs_pause(library):
         assert sync.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
     finally:
         sync.pause_all(False)
-    assert not sync.PAUSE_FILE.exists() and not sync.reclaim_paused(ACC)
+    assert not config.PAUSE_FILE.exists() and not sync.reclaim_paused(ACC)
     assert step(FakeClient(library, {b64(DATA)}))
 
 
 def test_pause_from_1_5_8_is_kept_per_job(library):
     sync.q("DELETE FROM meta WHERE k='pause_split'")
-    sync.PAUSE_FILE.touch()
+    config.PAUSE_FILE.touch()
     try:
         sync.split_pause()
         assert sync.reclaim_paused(ACC) and sync.meta_get("copy_paused") == "1"
     finally:
         sync.pause_all(False)
-    sync.PAUSE_FILE.touch()
+    config.PAUSE_FILE.touch()
     sync.split_pause()  # only once
     assert not sync.reclaim_paused(ACC)
-    sync.PAUSE_FILE.unlink()
+    config.PAUSE_FILE.unlink()
 
 
 def test_no_caption_is_not_copied_as_braces(library):
@@ -859,7 +860,7 @@ def test_one_trip_to_google_makes_both_thumbnail_sizes(library, monkeypatch):
         return buf.getvalue()
 
     monkeypatch.setattr(Api, "get_thumbnail", fake)
-    monkeypatch.setattr(sync, "THUMBS", sync.RECLAIM_DIR.parent / "thumbs")
+    monkeypatch.setattr(config, "THUMBS", sync.RECLAIM_DIR.parent / "thumbs")
     name = f"{ACC}\nBIG"
     small = sync.google_thumb(name)
     big = sync.google_thumb(name, sync.media.THUMB_BIG)

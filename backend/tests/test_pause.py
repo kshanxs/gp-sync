@@ -6,6 +6,7 @@ import pytest
 from helpers import FakeClient, post
 from test_accounts import SECOND
 
+import config
 import sync
 
 
@@ -16,7 +17,7 @@ def two(media):
     yield ["test@example.com", "two@example.com"]
     for a in ("test@example.com", "two@example.com"):
         sync.meta_set(f"uploads_paused:{a}", "0")
-    sync.PAUSE_FILE.unlink(missing_ok=True)
+    config.PAUSE_FILE.unlink(missing_ok=True)
     sync.q("DELETE FROM copies")
 
 
@@ -28,7 +29,7 @@ def test_pause_lets_the_file_under_way_finish(media):
     class PauseMidFile(FakeClient):
         def _upload_file(self, file_path, *a, **k):
             started.append(file_path.name)
-            sync.PAUSE_FILE.touch()  # the user taps Pause while this file is sending
+            config.PAUSE_FILE.touch()  # the user taps Pause while this file is sending
             return super()._upload_file(file_path, *a, **k)
 
     sync.upload_all(PauseMidFile({p.rsplit("/", 1)[-1]: "uploading" for p, *_ in todo}), todo)
@@ -40,12 +41,12 @@ def test_pause_lets_the_file_under_way_finish(media):
 def test_pause_one_account_then_all(two):
     a, b = two
     sync.set_uploads_paused(a, True)
-    assert sync.uploads_paused(a) and not sync.uploads_paused(b) and not sync.PAUSE_FILE.exists()
+    assert sync.uploads_paused(a) and not sync.uploads_paused(b) and not config.PAUSE_FILE.exists()
     assert sync.paused_upload_accounts() == [a]
     sync.set_uploads_paused(b, True)  # every account paused: the same as Pause all
-    assert sync.PAUSE_FILE.exists() and sync.meta_get(f"uploads_paused:{a}") == "0"
+    assert config.PAUSE_FILE.exists() and sync.meta_get(f"uploads_paused:{a}") == "0"
     sync.set_uploads_paused(a, False)  # resume one while all are paused: the other stays paused
-    assert not sync.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [b]
+    assert not config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [b]
     sync.pause_uploads(False)  # Resume all
     assert sync.paused_upload_accounts() == []
 
@@ -69,15 +70,15 @@ def test_pause_api_per_account_and_all(two, server):
     assert status["paused_accounts"] == [b] and not status["paused"]
     assert post(server + "/api/pause", json.dumps({"account": "who@x.com", "paused": True}).encode())[0] == 404
     post(server + "/api/pause")  # Pause all
-    assert sync.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [a, b]
+    assert config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == [a, b]
     post(server + "/api/pause")  # Resume all clears the per-account pause too
-    assert not sync.PAUSE_FILE.exists() and sync.paused_upload_accounts() == []
+    assert not config.PAUSE_FILE.exists() and sync.paused_upload_accounts() == []
 
 
 def test_pause_everything_resumes_paused_accounts(two):
     sync.set_uploads_paused("two@example.com", True)
     sync.pause_all(True)
-    assert sync.PAUSE_FILE.exists()
+    assert config.PAUSE_FILE.exists()
     sync.pause_all(False)
     assert sync.paused_upload_accounts() == []
 
@@ -91,7 +92,7 @@ def test_pause_one_job_in_every_account(two, server):
         post(server + "/api/jobs/pause", json.dumps({"job": job, "paused": False}).encode())
         assert not sync.jobs_paused()[job]
     post(server + "/api/jobs/pause", json.dumps({"job": "uploads", "paused": True}).encode())
-    assert sync.PAUSE_FILE.exists() and json.loads(sync.status_body())["jobs_paused"]["uploads"]
+    assert config.PAUSE_FILE.exists() and json.loads(sync.status_body())["jobs_paused"]["uploads"]
     post(server + "/api/jobs/pause", json.dumps({"job": "copied", "paused": True}).encode())
     assert sync.meta_get("copy_paused") == "1"
     sync.pause_job("copied", False)
