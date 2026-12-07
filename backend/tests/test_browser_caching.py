@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 import cache
+import metrics
 import store
 import sync
 
@@ -58,7 +59,7 @@ def test_file_list_has_file_time(media):
 def test_live_status_is_small(media):
     for _ in range(90):
         store.net["up"].append(123456.789123)
-        sync.res["cpu"].append(3.14159265)
+        metrics.res["cpu"].append(3.14159265)
     for i in range(100):
         store.log_lines.append((i, "info", "line", None))
     s = json.loads(sync.status_body())

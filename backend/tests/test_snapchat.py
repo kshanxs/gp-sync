@@ -15,6 +15,7 @@ from helpers import post
 from test_dates import ACC, DAY, GpmcLike
 
 import config
+import metrics
 import settings
 import snapchat
 import store
@@ -560,7 +561,7 @@ def test_uploads_run_side_by_side_like_a_backup(snaps):
     # The Overview sees them: running jobs while they went up, then the summary and today's count.
     assert max(jobs) == 3
     assert sync.snapchat_summary()[ACC] == {"queued": 0, "done": 6, "failed": 0, "total": 6, "paused": False}
-    assert sync.process_activity(1)["processes"]["snapchat"]["count"] == 6
+    assert metrics.process_activity(1)["processes"]["snapchat"]["count"] == 6
 
 
 def test_fix_dates_uses_every_memory_a_file_here_is_a_copy_of(media):

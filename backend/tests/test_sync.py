@@ -11,6 +11,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
 import google_accounts
+import metrics
 import stats
 import store
 import sync
@@ -149,7 +150,7 @@ def test_pause_toggles(server):
 
 
 def test_network_counters():
-    rx, tx = sync.read_net_counters()
+    rx, tx = metrics.read_net_counters()
     assert rx >= 0 and tx >= 0
 
 
@@ -158,9 +159,9 @@ def test_network_counters():
 
 def test_stats_add_up_per_hour(clean_stats):
     t = 1_800_000_000  # a fixed moment
-    sync.add_stats(t, photos=1, photo_bytes=100)
-    sync.add_stats(t + 10, photos=2, photo_bytes=50, peak_up=10.0)
-    sync.add_stats(t + 20, net_sent=7, peak_up=5.0)
+    metrics.add_stats(t, photos=1, photo_bytes=100)
+    metrics.add_stats(t + 10, photos=2, photo_bytes=50, peak_up=10.0)
+    metrics.add_stats(t + 20, net_sent=7, peak_up=5.0)
     row = store.sq("SELECT photos, photo_bytes, net_sent, peak_up FROM hourly")
     assert row == [(3, 150, 7, 10.0)]
 
@@ -168,17 +169,17 @@ def test_stats_add_up_per_hour(clean_stats):
 def test_history_groups_days_in_viewer_time_zone(clean_stats):
     # 23:30 UTC belongs to the next day in India (UTC+5:30).
     t = time_at("2026-11-03 23:30")
-    sync.add_stats(t, videos=1, video_bytes=10)
-    utc = {d["day"]: d for d in sync.history(3650, 0)["data"]}
-    india = {d["day"]: d for d in sync.history(3650, 330)["data"]}
+    metrics.add_stats(t, videos=1, video_bytes=10)
+    utc = {d["day"]: d for d in metrics.history(3650, 0)["data"]}
+    india = {d["day"]: d for d in metrics.history(3650, 330)["data"]}
     assert utc["2026-11-03"]["videos"] == 1
     assert india["2026-11-04"]["videos"] == 1
 
 
 def test_history_window(clean_stats):
-    sync.add_stats(sync.time.time() - 400 * 86400, photos=1)
-    sync.add_stats(sync.time.time(), photos=1)
-    assert len(sync.history(30, 0)["data"]) == 1
+    metrics.add_stats(sync.time.time() - 400 * 86400, photos=1)
+    metrics.add_stats(sync.time.time(), photos=1)
+    assert len(metrics.history(30, 0)["data"]) == 1
     assert stats.totals()["photos"] == 2
 
 
@@ -191,8 +192,8 @@ def test_backfill_from_existing_uploads(clean_stats, media):
             " VALUES (?,?,?,?,?,?,0,?)",
             (path, 5, 0, status, "k", "", t),
         )
-    sync.backfill_stats()
-    sync.backfill_stats()  # second run must not double count
+    metrics.backfill_stats()
+    metrics.backfill_stats()  # second run must not double count
     tot = stats.totals()
     assert (tot["photos"], tot["videos"], tot["existing"], tot["photo_bytes"]) == (1, 1, 1, 5)
 
@@ -205,7 +206,7 @@ def test_upload_records_daily_stats(clean_stats, media):
 
 
 def test_history_api(server, clean_stats):
-    sync.add_stats(photos=4)
+    metrics.add_stats(photos=4)
     with urllib.request.urlopen(server + "/api/history?days=7&tz=330") as r:
         data = json.load(r)
     assert data["days"] == 7 and data["tz_offset_min"] == 330

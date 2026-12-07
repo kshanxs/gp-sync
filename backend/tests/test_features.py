@@ -13,6 +13,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
 import google_accounts
+import metrics
 import settings
 import stats
 import store
@@ -381,7 +382,7 @@ def test_weekly_summary_schedule(media, monkeypatch, clean_stats):
     settings.update_settings({"tz_offset_min": 330, "notify": {"ntfy_url": "https://ntfy.sh/x"}})
     monday_0830 = time_at("2026-11-02 08:30") - 330 * 60  # 08:30 in India
     monkeypatch.setattr(sync.time, "time", lambda: monday_0830)
-    sync.add_stats(monday_0830 - 2 * 86400, photos=5, photo_bytes=2048)  # Saturday
+    metrics.add_stats(monday_0830 - 2 * 86400, photos=5, photo_bytes=2048)  # Saturday
     assert sync.weekly_summary(now=monday_0830) is None  # before 09:00
     msg = sync.weekly_summary(now=monday_0830 + 3600)
     assert "5 photos" in msg and sent == [msg]
@@ -478,12 +479,12 @@ def test_old_activity_is_pruned():
 
 
 def test_resource_readers():
-    assert sync.read_cpu_seconds() > 0
-    used, limit = sync.read_memory()
+    assert metrics.read_cpu_seconds() > 0
+    used, limit = metrics.read_memory()
     assert 0 < used <= limit
-    rd, wr = sync.read_io()
+    rd, wr = metrics.read_io()
     assert rd >= 0 and wr >= 0
-    r = sync.resources_json()
+    r = metrics.resources_json()
     assert {"cpu", "mem", "mem_limit", "cores", "latency"} <= r.keys()
 
 
@@ -493,9 +494,9 @@ def test_latency_measurement():
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen()
-    assert sync.measure_latency(("127.0.0.1", srv.getsockname()[1])) >= 0
+    assert metrics.measure_latency(("127.0.0.1", srv.getsockname()[1])) >= 0
     srv.close()
-    assert sync.measure_latency(("127.0.0.1", 9), timeout=1) is None  # nothing listening
+    assert metrics.measure_latency(("127.0.0.1", 9), timeout=1) is None  # nothing listening
 
 
 # --- folders and devices

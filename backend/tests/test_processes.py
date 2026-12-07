@@ -3,6 +3,7 @@
 import time
 
 import config
+import metrics
 import store
 import sync
 
@@ -13,7 +14,7 @@ def test_each_process_has_its_own_days_hours_and_weekdays(clean_stats):
     store.sq("DELETE FROM events")
     store.sq("DELETE FROM uploads")
     now = time.time()
-    sync.add_stats(now, photos=2, photo_bytes=300)
+    metrics.add_stats(now, photos=2, photo_bytes=300)
     store.sq("INSERT INTO uploads (time, name, kind, bytes, ms, result, account) VALUES (?,?,?,?,?,?,?)",
             (now, "a.jpg", "photo", 300, 10, "uploaded", "a"))  # fmt: skip
     store.q("""INSERT INTO reclaim (account, media_key, state, quota, finished, updated)
@@ -21,7 +22,7 @@ def test_each_process_has_its_own_days_hours_and_weekdays(clean_stats):
     store.q("""INSERT INTO copyjobs (src, dst, media_key, state, size, finished, updated)
               VALUES ('a', 'b', 'C', 'done', 70, ?, ?)""", (now - 86400, now - 86400))  # fmt: skip
     store.sq("INSERT INTO events (time, kind, text, name) VALUES (?, 'fixed', 'Fixed the date of x', 'x')", (now,))
-    p = sync.process_activity(30, 0)["processes"]
+    p = metrics.process_activity(30, 0)["processes"]
     assert p["uploads"]["count"] == 2 and p["uploads"]["bytes"] == 300 and sum(p["uploads"]["hours"]) == 1
     assert p["freed"]["count"] == 1 and p["freed"]["bytes"] == 500 and sum(p["freed"]["weekdays"]) == 1
     assert p["copied"]["days"][0]["count"] == 1 and p["copied"]["bytes"] == 70
@@ -54,7 +55,7 @@ def test_every_upload_counts_with_what_sent_it(clean_stats):
               VALUES ('a', 'Q', 'queued', 800, 800)""")  # fmt: skip
     store.q("""INSERT INTO copyjobs (src, dst, media_key, state, size, finished, updated)
               VALUES ('a', 'b', 'C', 'copied', 70, ?, ?)""", (now, now))  # fmt: skip
-    u = sync.process_activity(30, 0)["uploaded"]
+    u = metrics.process_activity(30, 0)["uploaded"]
     assert {k: (v["count"], v["bytes"]) for k, v in u.items()} == {
         "backup": (1, 300),
         "freed": (1, 500),

@@ -10,6 +10,7 @@ from helpers import post
 
 import cache
 import config
+import metrics
 import store
 import sync
 
@@ -135,23 +136,23 @@ def test_scan_without_account_is_setup(media):
 
 
 def test_sampling_slows_down_when_unwatched(monkeypatch):
-    monkeypatch.setitem(sync.viewers, "streams", 0)
-    monkeypatch.setitem(sync.viewers, "last_request", 0.0)
+    monkeypatch.setitem(metrics.viewers, "streams", 0)
+    monkeypatch.setitem(metrics.viewers, "last_request", 0.0)
     monkeypatch.setitem(store.state, "phase", "idle")
-    assert not sync.watched() and sync.sample_step() == sync.IDLE_STEP
-    sync.saw_viewer()
-    assert sync.watched() and sync.sample_step() == 1
-    monkeypatch.setitem(sync.viewers, "last_request", 0.0)
+    assert not metrics.watched() and metrics.sample_step() == metrics.IDLE_STEP
+    metrics.saw_viewer()
+    assert metrics.watched() and metrics.sample_step() == 1
+    monkeypatch.setitem(metrics.viewers, "last_request", 0.0)
     monkeypatch.setitem(store.state, "phase", "uploading")
-    assert sync.sample_step() == 1
+    assert metrics.sample_step() == 1
 
 
 def test_memory_leaves_out_file_cache(monkeypatch, tmp_path):
     (tmp_path / "memory.current").write_text("1000000\n")
     (tmp_path / "memory.max").write_text("max\n")
     (tmp_path / "memory.stat").write_text("anon 500000\ninactive_file 400000\nactive_file 100000\n")
-    monkeypatch.setattr(sync, "CGROUP", tmp_path)
-    used, _ = sync.read_memory()
+    monkeypatch.setattr(metrics, "CGROUP", tmp_path)
+    used, _ = metrics.read_memory()
     assert used == 600000
 
 

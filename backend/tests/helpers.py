@@ -4,6 +4,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import metrics
 import store
 import sync
 
@@ -47,7 +48,7 @@ def test_add_stats_never_raises(clean_stats, monkeypatch):
         raise RuntimeError("database is broken")
 
     monkeypatch.setattr(store, "sq", broken)
-    sync.add_stats(photos=1)  # must not raise
+    metrics.add_stats(photos=1)  # must not raise
 
 
 def test_migrates_stats_from_state_db(clean_stats):
@@ -55,10 +56,10 @@ def test_migrates_stats_from_state_db(clean_stats):
         store.CONN.execute(store.HOURLY_SCHEMA)
         store.CONN.execute("INSERT INTO hourly (hour, photos, net_sent) VALUES (500000, 7, 99)")
         store.CONN.commit()
-    sync.migrate_stats()
+    metrics.migrate_stats()
     assert store.sq("SELECT photos, net_sent FROM hourly WHERE hour=500000") == [(7, 99)]
     assert not store.q("SELECT 1 FROM sqlite_master WHERE name='hourly'")
-    sync.migrate_stats()  # nothing left to move: no error
+    metrics.migrate_stats()  # nothing left to move: no error
 
 
 def test_falls_back_to_sqlite_without_turso(monkeypatch):

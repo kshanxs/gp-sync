@@ -13,6 +13,7 @@ from helpers import FakeClient, post
 
 import config
 import google_accounts
+import metrics
 import stats
 import store
 import sync
@@ -116,7 +117,7 @@ def test_insights(media, clean_stats):
     stats.save_upload("Photos/x.jpg", "photo", 4_000_000, 2000, "uploaded", "a")
     stats.save_upload("Photos/y.jpg", "photo", 2_000_000, 1000, "uploaded", "a")
     stats.save_upload("Videos/z.mp4", "video", 90_000_000, 60_000, "uploaded", "a")
-    sync.add_stats(photos=2, photo_bytes=6_000_000, photo_ms=3000, videos=1, video_bytes=90_000_000, video_ms=60_000)
+    metrics.add_stats(photos=2, photo_bytes=6_000_000, photo_ms=3000, videos=1, video_bytes=90_000_000, video_ms=60_000)
     i = stats.insights(0)
     assert i["upload_ms"] == 63_000
     assert i["photo"]["avg_ms"] == 1500 and i["video"]["avg_ms"] == 60_000
@@ -147,8 +148,8 @@ def test_metrics_history():
     store.sq("DELETE FROM samples")
     now = int(time.time() // 60)
     for m in range(10):
-        sync.save_minute(now - m, 1000.0 * m, 50.0, 5.0, 10_000_000, 30.0)
-    out = sync.metrics(1)
+        metrics.save_minute(now - m, 1000.0 * m, 50.0, 5.0, 10_000_000, 30.0)
+    out = metrics.metrics(1)
     assert out["step_min"] == 1 and len(out["points"]) == 10
     assert out["points"][-1]["latency"] == 30.0
 
