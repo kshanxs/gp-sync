@@ -13,6 +13,7 @@ import albums
 import config
 import downloads
 import google_library
+import live_photos
 import reclaim
 import settings
 import stats
@@ -440,14 +441,14 @@ def test_keep_the_downloaded_copy(library, tmp_path, monkeypatch):
     for _ in range(3):
         step(client)
     assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "done"
-    r = sync.downloads_report()
+    r = live_photos.downloads_report()
     assert r["accounts"] == {ACC: {"photos": 1, "videos": 0, "bytes": len(DATA)}}
     item = r["items"][0]
-    kept = sync.download_path(item["id"])
+    kept = live_photos.download_path(item["id"])
     assert kept.read_bytes() == DATA and kept.parent.parent.name == ACC
     assert not (downloads.RECLAIM_DIR / ACC / "BIG").exists()  # the working copy is gone
-    assert sync.downloads_delete(account=ACC) == {"deleted": 1}
-    assert not kept.exists() and sync.downloads_report()["items"] == []
+    assert live_photos.downloads_delete(account=ACC) == {"deleted": 1}
+    assert not kept.exists() and live_photos.downloads_report()["items"] == []
 
 
 def test_copies_of_a_file_each_count_but_are_listed_once(library):

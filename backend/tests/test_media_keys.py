@@ -10,8 +10,8 @@ from test_live_photos import gitem
 
 import albums
 import google_library
+import live_photos
 import store
-import sync
 
 TRICKY = "AF1QipN4Oup1ne-USW2YuppaZHXBxM1DqZlo0DVuoUBo"  # a real key that reads as a message
 PLAIN = "AF1QipOF9qSKCKM_ze9uCXjCgoMo33IPztDuKgwPyB3z"
@@ -55,7 +55,7 @@ def test_files_that_failed_this_way_are_fixed(media, tmp_path, monkeypatch):
     db.parent.mkdir(parents=True)
     with Storage(db) as s:
         s.update([gitem(TRICKY, dedup)])
-    assert sync.fix_dict_key_failures() == 2
+    assert live_photos.fix_dict_key_failures() == 2
     rows = dict((p, r) for p, *r in store.q("SELECT path, status, media_key, attempts FROM files WHERE path IN (?,?)",
                                           (str(there), str(missing))))  # fmt: skip
     assert rows[str(there)] == ["exists", TRICKY, 0]  # in Google: recorded, nothing uploaded again

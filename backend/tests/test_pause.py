@@ -8,6 +8,7 @@ from test_accounts import SECOND
 
 import config
 import google_accounts
+import live_photos
 import settings
 import store
 import sync
@@ -44,7 +45,7 @@ def test_pause_lets_the_file_under_way_finish(media):
 def test_pause_one_account_then_all(two):
     a, b = two
     sync.set_uploads_paused(a, True)
-    assert sync.uploads_paused(a) and not sync.uploads_paused(b) and not config.PAUSE_FILE.exists()
+    assert live_photos.uploads_paused(a) and not live_photos.uploads_paused(b) and not config.PAUSE_FILE.exists()
     assert sync.paused_upload_accounts() == [a]
     sync.set_uploads_paused(b, True)  # every account paused: the same as Pause all
     assert config.PAUSE_FILE.exists() and store.meta_get(f"uploads_paused:{a}") == "0"

@@ -20,6 +20,7 @@ from helpers import post
 import albums
 import config
 import google_library
+import live_photos
 import media
 import settings
 import store
@@ -329,7 +330,7 @@ def test_date_report_does_not_invent_google_date(dates):
         "VALUES (?,?,?,'uploaded','',?,?,100)",
         (str(p), p.stat().st_size, p.stat().st_mtime, ACC, sha1hex),
     )
-    sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
     store.meta_set(f"library_refreshed:{ACC}", "0")
     item = sync.dates_report(ACC)["items"][0]
     assert item["google"] is None and item["google_source"] == "unknown"
@@ -371,7 +372,7 @@ def test_an_earlier_date_in_google_is_kept(dates):
     p = put("Photos/phone.jpg", snap, 1_700_000_000)
     store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'exists','OLD',?,?,1)", (str(p), len(snap), p.stat().st_mtime, ACC, sha1hex))  # fmt: skip
-    sync.date_facts(str(p), len(snap), p.stat().st_mtime)
+    live_photos.date_facts(str(p), len(snap), p.stat().st_mtime)
     db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
@@ -390,7 +391,7 @@ def test_fix_waits_while_google_still_has_it_in_trash(dates):
     store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
            (str(p), len(snap), p.stat().st_mtime, ACC, hashlib.sha1(snap).hexdigest()))  # fmt: skip
-    sync.date_facts(str(p), len(snap), p.stat().st_mtime)
+    live_photos.date_facts(str(p), len(snap), p.stat().st_mtime)
     sync.dates_fix(["Photos/t.jpg"])
 
     class TrashClient(GpmcLike):
@@ -426,7 +427,7 @@ def test_fix_retries_when_google_keeps_it_and_recheck_retries_now(dates, server,
             "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
             (str(p), p.stat().st_size, p.stat().st_mtime, account, digest),
         )
-        sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+        live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
     sync.dates_fix([f"Photos/{p.name}" for p in paths])
     client = GpmcLike(google={hashlib.sha1(p.read_bytes()).digest() for p in paths})
     client.api.__class__ = KeepingApi
@@ -462,7 +463,7 @@ def test_changed_file_is_never_replaced(dates):
         "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
         (str(p), p.stat().st_size, p.stat().st_mtime, ACC, digest.hex()),
     )
-    sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
     sync.dates_fix(["Photos/c.jpg"])
     p.write_bytes(jpeg(color=(1, 2, 3)))  # edited here after it was uploaded
     client = GpmcLike(google={digest})
@@ -479,7 +480,7 @@ def test_recheck_still_respects_google_trash(dates):
         "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
         (str(p), p.stat().st_size, p.stat().st_mtime, ACC, digest),
     )
-    sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
     sync.dates_fix(["Photos/trash.jpg"])
 
     class TrashClient(GpmcLike):

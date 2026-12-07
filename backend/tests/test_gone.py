@@ -16,6 +16,7 @@ import albums
 import config
 import google_accounts
 import google_library
+import live_photos
 import settings
 import store
 import sync
@@ -178,7 +179,7 @@ def test_live_photo_halves_follow_their_motion_photo(gone):
 
 def test_items_gp_sync_removed_itself_never_count(gone):
     everything_but(C)
-    sync._note_removed(MAIN, [dedup(C)])
+    live_photos._note_removed(MAIN, [dedup(C)])
     assert names() == []
 
 
