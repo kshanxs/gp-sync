@@ -19,6 +19,7 @@ import config
 import google_library
 import metrics
 import settings
+import snap_memories
 import snapchat
 import store
 import sync
@@ -98,13 +99,13 @@ def snaps(media, tmp_path, monkeypatch):
     store.q("DELETE FROM meta WHERE k LIKE 'snap%' OR k LIKE 'library_refreshed%'")
     store.sq("DELETE FROM provenance")
     store.sq("DELETE FROM media_dates")
-    sync._snap.update(paths=frozenset(), skip=frozenset())
-    sync._snap_dirty.clear()
-    sync._snap_tried.clear()
-    sync.snapchat_state.clear()
+    snap_memories._snap.update(paths=frozenset(), skip=frozenset())
+    snap_memories._snap_dirty.clear()
+    snap_memories._snap_tried.clear()
+    snap_memories.snapchat_state.clear()
     monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(snapchat, "SHAPE_MEMORIES", 1)  # a handful of test memories still get searched by look
-    monkeypatch.setattr(sync, "SNAP_PRINT_GAP", 0)
+    monkeypatch.setattr(snap_memories, "SNAP_PRINT_GAP", 0)
     monkeypatch.setitem(store.state, "phase", "idle")
     for p in list(config.MEDIA.rglob("*")):
         if p.is_file():
@@ -290,12 +291,12 @@ def test_google_saying_slow_down_pauses_and_keeps_what_came(snaps):
     client.api.get_thumbnail = thumb
     sync.scan()
     for _ in range(5):
-        sync.snapchat_match_step(ACC, lambda _a: client)
-    track = sync.snapchat_state[ACC]
-    assert track["slow_until"] > sync.time.time() + 500 and track["batch"] == sync.SNAP_PRINTS_PER_STEP // 2
+        snap_memories.snapchat_match_step(ACC, lambda _a: client)
+    track = snap_memories.snapchat_state[ACC]
+    assert track["slow_until"] > sync.time.time() + 500 and track["batch"] == snap_memories.SNAP_PRINTS_PER_STEP // 2
     assert dict(store.q("SELECT media_key, dhash FROM snap_prints")).keys() == {"K2"}  # kept
     assert sorted(calls) == ["K1", "K2"]  # waiting: no more calls
-    assert sync.snapchat_report(ACC)["slow_until"]
+    assert snap_memories.snapchat_report(ACC)["slow_until"]
 
 
 # ---- the whole round in GP Sync
@@ -359,7 +360,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
         kept.append(key)
         return folder / f"{key}.jpg", dedup
 
-    monkeypatch.setattr(sync, "_download", download)
+    monkeypatch.setattr(snap_memories, "_download", download)
 
     todo = {p for p, *_ in sync.scan()}
     snap_files = {str(config.MEDIA / "Photos/Snapchat" / e[0]) for e in entries}
@@ -368,16 +369,16 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
 
     # Nothing in Google is touched before the user starts it.
     with pytest.raises(ValueError):
-        sync.snapchat_start(ACC)
-    run(sync.snapchat_match_step, client)
+        snap_memories.snapchat_start(ACC)
+    run(snap_memories.snapchat_match_step, client)
     # The thumbnails fetched to compare pictures are kept: the page shows them without asking Google.
-    assert sync._small_thumb_path(ACC, "KB").exists()
+    assert snap_memories._small_thumb_path(ACC, "KB").exists()
     from unittest import mock
 
     with mock.patch.object(sync, "accounts", lambda: [(ACC, "auth")]):
-        assert sync.google_thumb_small(f"{ACC}\nKB") == sync._small_thumb_path(ACC, "KB")
+        assert sync.google_thumb_small(f"{ACC}\nKB") == snap_memories._small_thumb_path(ACC, "KB")
     assert client.api.calls == [] and client.api.sent == []
-    r = sync.snapchat_report(ACC)
+    r = snap_memories.snapchat_report(ACC)
     assert r["account"] == ACC and r["checked"] == 5 and not r["searching"]
     assert {k: v["total"] for k, v in r["counts"].items()} == {"album": 2, "replace": 1, "upload": 2, "skip": 0}
     assert r["matches"] == {"same_moment": 1, "looks_same": 1, "none": 1, "local": 1, "same_file": 1}
@@ -396,7 +397,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     # The API starts it; the step does it.
     status, body = post(f"{server}/api/snapchat/start", json.dumps({"account": ACC}).encode())
     assert status == 200 and json.loads(body)["queued"] == 5
-    run(sync.snapchat_step, client)
+    run(snap_memories.snapchat_step, client)
 
     for gone in (roll_b, dup_a, dup_b):
         d = albums._b64_hash(hashlib.sha1(gone).digest())
@@ -412,7 +413,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     assert ("favorite", new_b, True) in client.api.calls and ("caption", new_b, "Goa") in client.api.calls
     ((name, keys),) = client.api.albums.values()
     assert name == "Snapchat" and {"KA", "KE"} <= set(keys) and len(keys) == 5
-    r = sync.snapchat_report(ACC)
+    r = snap_memories.snapchat_report(ACC)
     assert all(v["done"] == v["total"] for v in r["counts"].values())
     assert r["duplicates"] == {"total": 3, "deleted": 3}
     # Backed up: nothing goes up again, not the memories nor the copies they stand in for.
@@ -434,19 +435,19 @@ def test_skip_and_pause(snaps, server):
     library(item("KX", picture(9), T + 5 * DAY))
     client = Google(thumbs={"KX": picture(9)})
     sync.scan()
-    run(sync.snapchat_match_step, client)
-    assert sync.snapchat_report(ACC)["counts"]["upload"]["total"] == 1
+    run(snap_memories.snapchat_match_step, client)
+    assert snap_memories.snapchat_report(ACC)["counts"]["upload"]["total"] == 1
     # Replace needs a copy in Google: refused for this one.
-    assert sync.snapchat_set_action(["Photos/Snapchat/x.jpg"], "replace") == {"updated": 0}
-    assert sync.snapchat_set_action(["Photos/Snapchat/x.jpg"], "skip") == {"updated": 1}
-    assert sync.snapchat_start(ACC) == {"queued": 0}
-    sync.snapchat_set_action(["Photos/Snapchat/x.jpg"], "auto")
+    assert snap_memories.snapchat_set_action(["Photos/Snapchat/x.jpg"], "replace") == {"updated": 0}
+    assert snap_memories.snapchat_set_action(["Photos/Snapchat/x.jpg"], "skip") == {"updated": 1}
+    assert snap_memories.snapchat_start(ACC) == {"queued": 0}
+    snap_memories.snapchat_set_action(["Photos/Snapchat/x.jpg"], "auto")
     status, _ = post(f"{server}/api/snapchat/pause", json.dumps({"account": ACC, "paused": True}).encode())
     assert status == 200
-    assert sync.snapchat_start(ACC) == {"queued": 1}
-    assert not sync.snapchat_step(ACC, lambda _a: client) and client.api.sent == []
+    assert snap_memories.snapchat_start(ACC) == {"queued": 1}
+    assert not snap_memories.snapchat_step(ACC, lambda _a: client) and client.api.sent == []
     store.meta_set(f"snap_paused:{ACC}", "0")
-    run(sync.snapchat_step, client)
+    run(snap_memories.snapchat_step, client)
     assert client.api.sent == [T]
 
 
@@ -456,13 +457,13 @@ def test_a_changed_list_is_read_again_and_gone_files_leave(snaps):
     entry = {"kind": "photo", "taken": T, "width": 90, "height": 160}
     manifest("Photos/Snapchat", [{**entry, "file": "a.jpg", "id": "a", "sha1": sha(a)}])
     sync.scan()
-    assert sync._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/a.jpg")}
+    assert snap_memories._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/a.jpg")}
     put("Photos/Snapchat/b.jpg", b, T)
     (config.MEDIA / "Photos/Snapchat/a.jpg").unlink()
     manifest("Photos/Snapchat", [{**entry, "file": "b.jpg", "id": "b", "sha1": sha(b)}])
     os.utime(config.MEDIA / "Photos/Snapchat" / snapchat.MANIFEST, (T + 5, T + 5))  # a new modified time
     sync.scan()
-    assert sync._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/b.jpg")}
+    assert snap_memories._snap["paths"] == {str(config.MEDIA / "Photos/Snapchat/b.jpg")}
 
 
 def test_video_thumbnail_comes_from_its_poster(snaps):
@@ -490,7 +491,7 @@ def test_nothing_in_an_export_folder_goes_up_until_it_is_listed(snaps):
     # Done: the marker goes, and b is still held until the list names it.
     (config.MEDIA / "Photos/Memories" / snapchat.RUNNING).unlink()
     assert {config.rel(p) for p, *_ in sync.scan()} == {"Photos/trip/c.jpg"}
-    r = sync.snapchat_report(ACC)
+    r = snap_memories.snapchat_report(ACC)
     assert r["held"] == 1 and r["exporting"] == []
     # A folder the script is only starting on (no list yet) is held too.
     put("Videos/Snap/x.mp4", b"\0\0\0\x18ftypmp42 v", T)
@@ -514,12 +515,12 @@ def test_quick_album_work_never_waits_behind_slow_work(snaps, monkeypatch):
     library(*items)
     client = Google(google={hashlib.sha1(dup).digest()}, thumbs={"DUP": dup})
     sync.scan()
-    run(sync.snapchat_match_step, client)
-    assert sync.snapchat_report(ACC)["duplicates"]["total"] == 1
-    sync.snapchat_start(ACC, ["album"])
-    monkeypatch.setattr(sync, "SNAP_SLOW_SECONDS", -1)  # the slow job has to wait
-    assert sync.snapchat_step(ACC, lambda _a: client)
-    c = sync.snapchat_report(ACC)["counts"]["album"]
+    run(snap_memories.snapchat_match_step, client)
+    assert snap_memories.snapchat_report(ACC)["duplicates"]["total"] == 1
+    snap_memories.snapchat_start(ACC, ["album"])
+    monkeypatch.setattr(snap_memories, "SNAP_SLOW_SECONDS", -1)  # the slow job has to wait
+    assert snap_memories.snapchat_step(ACC, lambda _a: client)
+    c = snap_memories.snapchat_report(ACC)["counts"]["album"]
     assert (c["done"], c["queued"]) == (149, 1)  # all but m0, which waits for its duplicate
     ((_name, keys),) = client.api.albums.values()
     assert len(keys) == 149  # two album calls in one step
@@ -546,23 +547,23 @@ def test_uploads_run_side_by_side_like_a_backup(snaps):
 
     def slow_upload(*a, **kw):
         together.wait()
-        seen.append(len(sync.snapchat_report(ACC)["working"]))
+        seen.append(len(snap_memories.snapchat_report(ACC)["working"]))
         jobs.append(sum(j["kind"] == "snapchat" for j in sync.background_jobs()))
         return upload(*a, **kw)
 
     client._upload_file = slow_upload
     sync.scan()
-    run(sync.snapchat_match_step, client)
-    assert sync.snapchat_report(ACC)["counts"]["upload"]["total"] == 6
-    sync.snapchat_start(ACC, ["upload"])
-    assert sync.snapchat_step(ACC, lambda _a: client)  # all six in one step, three at a time
+    run(snap_memories.snapchat_match_step, client)
+    assert snap_memories.snapchat_report(ACC)["counts"]["upload"]["total"] == 6
+    snap_memories.snapchat_start(ACC, ["upload"])
+    assert snap_memories.snapchat_step(ACC, lambda _a: client)  # all six in one step, three at a time
     assert sorted(client.api.sent) == [T + n * 10 for n in range(6)]
     assert max(seen) == 3  # three at the same moment (one may finish before another looks)
-    r = sync.snapchat_report(ACC)
+    r = snap_memories.snapchat_report(ACC)
     assert r["counts"]["upload"]["done"] == 6 and r["working"] == [] and r["current"] is None
     # The Overview sees them: running jobs while they went up, then the summary and today's count.
     assert max(jobs) == 3
-    assert sync.snapchat_summary()[ACC] == {"queued": 0, "done": 6, "failed": 0, "total": 6, "paused": False}
+    assert snap_memories.snapchat_summary()[ACC] == {"queued": 0, "done": 6, "failed": 0, "total": 6, "paused": False}
     assert metrics.process_activity(1)["processes"]["snapchat"]["count"] == 6
 
 
@@ -600,7 +601,7 @@ def test_fix_dates_uses_every_memory_a_file_here_is_a_copy_of(media):
     store.q("INSERT INTO snap_local (path, dhash) VALUES ('/media/look.jpg', ?)", ("8" * 15 + "9",))
     store.q("INSERT INTO snap_local (path, dhash) VALUES ('/media/two.jpg', ?)", (print_a,))  # m5 and m6
 
-    when = {n: sync.snapchat_time(f"/media/{n}.jpg", h[n]) for n in h}
+    when = {n: snap_memories.snapchat_time(f"/media/{n}.jpg", h[n]) for n in h}
     assert when == {"roll": T + 1, "kept": T + 2, "loose": None, "same": T + 4, "look": T + 7, "two": None}
     # The same answers when read once for a whole list, as Fix dates does.
     facts = sync.best_date_facts()
