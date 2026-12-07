@@ -16,6 +16,7 @@ from PIL import Image
 import albums
 import google_library
 import livephoto
+import reclaim
 import store
 import sync
 
@@ -440,9 +441,9 @@ def test_free_storage_and_copies_skip_motion_photos(tmp_path, monkeypatch, media
         s.update([])
     store.q("DELETE FROM reclaim")
     store.q("DELETE FROM copyjobs")
-    sync.reclaim_queue_all(ACC)
+    reclaim.reclaim_queue_all(ACC)
     assert [k for (k,) in store.q("SELECT media_key FROM reclaim")] == ["STILL"]
-    assert [i["key"] for i in sync.copy_candidates(ACC, "other@example.com")["items"]] == ["STILL"]
+    assert [i["key"] for i in reclaim.copy_candidates(ACC, "other@example.com")["items"]] == ["STILL"]
     store.q("DELETE FROM reclaim")
 
 
