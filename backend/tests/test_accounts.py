@@ -7,6 +7,7 @@ from helpers import FakeClient
 
 import config
 import google_accounts
+import schedule
 import settings
 import store
 import sync
@@ -138,7 +139,7 @@ def test_shared_speed_limit_follows_the_accounts(monkeypatch):
     monkeypatch.setattr(sync.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(sync.time, "sleep", slept.append)
     share = [8.0]
-    t = sync.Throttle(lambda: share[0])
+    t = schedule.Throttle(lambda: share[0])
     t(0)
     t(500_000)  # 0.5 MB at 1 MB/s by 100.5: on time
     share[0] = 4.0  # a second account started: half the rate from here

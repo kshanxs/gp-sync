@@ -14,6 +14,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 import config
 import google_accounts
 import metrics
+import schedule
 import settings
 import stats
 import store
@@ -121,18 +122,18 @@ def at_local_hour(hour, tz=0):
 def test_schedule_window(start, end, hour, allowed):
     st = settings._merge(settings.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": start, "end": end}})
     st["tz_offset_min"] = 330
-    assert sync.upload_allowed(st, at_local_hour(hour, 330)) is allowed
+    assert schedule.upload_allowed(st, at_local_hour(hour, 330)) is allowed
 
 
 def test_schedule_off_always_allows():
     st = settings.get_settings()
-    assert sync.upload_allowed(st, at_local_hour(13))
+    assert schedule.upload_allowed(st, at_local_hour(13))
 
 
 def test_next_window_opens_at_start_hour():
     st = settings._merge(settings.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": 1, "end": 7}})
-    t = sync.next_window(st, at_local_hour(12))
-    assert sync.local_hour(st, t) == 1 and t > at_local_hour(12)
+    t = schedule.next_window(st, at_local_hour(12))
+    assert schedule.local_hour(st, t) == 1 and t > at_local_hour(12)
 
 
 def test_upload_stops_outside_window(media, monkeypatch):
@@ -147,11 +148,11 @@ def test_speed_limit_sleeps(monkeypatch):
     clock = iter([100.0, 100.5])
     monkeypatch.setattr(sync.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(sync.time, "sleep", slept.append)
-    t = sync.Throttle(8)  # 8 Mbps = 1 MB/s
+    t = schedule.Throttle(8)  # 8 Mbps = 1 MB/s
     t(0)
     t(1_000_000)  # 1 MB after 0.5 s: half a second ahead
     assert slept == [pytest.approx(0.5)]
-    sync.Throttle(0)(10**9)  # no limit: never sleeps
+    schedule.Throttle(0)(10**9)  # no limit: never sleeps
     assert len(slept) == 1
 
 

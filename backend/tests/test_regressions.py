@@ -13,6 +13,7 @@ from helpers import FAKE_AUTH, post
 import config
 import google_accounts
 import media
+import schedule
 import settings
 import store
 import sync
@@ -35,10 +36,10 @@ def test_next_window_opens_on_the_local_hour(tz):
     st = settings._merge(settings.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": 1, "end": 7}})
     st["tz_offset_min"] = tz
     noon = 1_800_000_000 // 86400 * 86400 + 12 * 3600 - tz * 60 + 60  # 12:01 local
-    t = sync.next_window(st, noon)
-    assert sync.local_hour(st, t) == 1
+    t = schedule.next_window(st, noon)
+    assert schedule.local_hour(st, t) == 1
     assert (t + tz * 60) % 3600 == 0  # exactly 01:00 local, not up to 45 minutes later
-    assert sync.upload_allowed(st, t) and not sync.upload_allowed(st, t - 1)
+    assert schedule.upload_allowed(st, t) and not schedule.upload_allowed(st, t - 1)
 
 
 # --- resumable phone uploads
