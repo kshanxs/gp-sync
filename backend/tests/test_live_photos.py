@@ -14,6 +14,7 @@ from helpers import FakeClient
 from PIL import Image
 
 import albums
+import date_fixes
 import google_library
 import live_photos
 import livephoto
@@ -603,7 +604,7 @@ def test_fix_dates_never_uploads_half_a_live_photo(iphone):
             (str(p), p.stat().st_size, p.stat().st_mtime, hashlib.sha1(p.read_bytes()).hexdigest()),
         )
     asked = []
-    assert not sync.datefix_step(lambda a: asked.append(a))
+    assert not date_fixes.datefix_step(lambda a: asked.append(a))
     assert asked == []  # Google is never touched
     fixes = store.sq("SELECT fix, error FROM media_dates WHERE path IN (?, ?)", (str(still), str(mov)))
     assert [f for f, _ in fixes] == ["failed", "failed"] and all("Live Photo" in e for _, e in fixes)
@@ -760,6 +761,6 @@ def test_dates_report_reads_a_live_photo_from_its_video_and_motion_photo(undated
     st = still.stat()
     assert live_photos.date_facts(str(still), st.st_size, st.st_mtime) == 0  # no date of its own
     store.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
-    item = next(i for i in sync.dates_report(ACC)["items"] if i["name"].endswith("aaa.heic"))
+    item = next(i for i in date_fixes.dates_report(ACC)["items"] if i["name"].endswith("aaa.heic"))
     assert (item["source"], item["best"]) == ("video", TAKEN_TS)
     assert item["google"] == TAKEN_TS and not item["wrong"]  # the motion photo's date, which is right

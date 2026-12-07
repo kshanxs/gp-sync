@@ -16,6 +16,7 @@ from test_dates import ACC, DAY, GpmcLike
 
 import albums
 import config
+import date_fixes
 import google_library
 import metrics
 import settings
@@ -392,7 +393,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
 
     # The copy of d here is left alone now (the memory takes its place), and it gets d's date.
     assert str(local_d) not in {p for p, *_ in sync.scan()}
-    assert sync.best_date(str(local_d), len(roll_d), T + 400 * DAY, sha(roll_d))[1] == "snapchat"
+    assert date_fixes.best_date(str(local_d), len(roll_d), T + 400 * DAY, sha(roll_d))[1] == "snapchat"
 
     # The API starts it; the step does it.
     status, body = post(f"{server}/api/snapchat/start", json.dumps({"account": ACC}).encode())
@@ -604,5 +605,5 @@ def test_fix_dates_uses_every_memory_a_file_here_is_a_copy_of(media):
     when = {n: snap_memories.snapchat_time(f"/media/{n}.jpg", h[n]) for n in h}
     assert when == {"roll": T + 1, "kept": T + 2, "loose": None, "same": T + 4, "look": T + 7, "two": None}
     # The same answers when read once for a whole list, as Fix dates does.
-    facts = sync.best_date_facts()
-    assert sync.best_date("/media/roll.jpg", 1, T + 99 * DAY, h["roll"], facts=facts) == (T + 1, "snapchat")
+    facts = date_fixes.best_date_facts()
+    assert date_fixes.best_date("/media/roll.jpg", 1, T + 99 * DAY, h["roll"], facts=facts) == (T + 1, "snapchat")
