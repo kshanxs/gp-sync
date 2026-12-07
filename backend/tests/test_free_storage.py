@@ -11,6 +11,7 @@ from gpmc.models import MediaItem
 
 import config
 import settings
+import stats
 import store
 import sync
 
@@ -423,8 +424,8 @@ def test_activity_names_each_step(library):
         step(client)
     kinds = [k for (k,) in store.sq("SELECT kind FROM events ORDER BY time")]
     assert kinds == ["downloaded", "deleted", "freed"]
-    assert [i["kind"] for i in sync.activity("google")["items"]] == ["freed", "deleted", "downloaded"]
-    assert not sync.activity("uploaded")["items"]  # not counted as new uploads
+    assert [i["kind"] for i in stats.activity("google")["items"]] == ["freed", "deleted", "downloaded"]
+    assert not stats.activity("uploaded")["items"]  # not counted as new uploads
 
 
 def test_keep_the_downloaded_copy(library, tmp_path, monkeypatch):

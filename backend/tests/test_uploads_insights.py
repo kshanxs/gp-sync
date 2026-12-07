@@ -13,6 +13,7 @@ from helpers import FakeClient, post
 
 import config
 import google_accounts
+import stats
 import store
 import sync
 
@@ -105,18 +106,18 @@ def test_upload_times_are_recorded(media, clean_stats):
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
     rows = dict(store.sq("SELECT name, result FROM uploads"))
     assert rows == {"Photos/trip/a.jpg": "uploaded", "Photos/b.HEIC": "exists", "Videos/c.mp4": "failed"}
-    t = sync.totals()
+    t = stats.totals()
     assert "photo_ms" in t and "video_ms" in t
 
 
 def test_insights(media, clean_stats):
     store.sq("DELETE FROM uploads")
     sync.scan()
-    sync.save_upload("Photos/x.jpg", "photo", 4_000_000, 2000, "uploaded", "a")
-    sync.save_upload("Photos/y.jpg", "photo", 2_000_000, 1000, "uploaded", "a")
-    sync.save_upload("Videos/z.mp4", "video", 90_000_000, 60_000, "uploaded", "a")
+    stats.save_upload("Photos/x.jpg", "photo", 4_000_000, 2000, "uploaded", "a")
+    stats.save_upload("Photos/y.jpg", "photo", 2_000_000, 1000, "uploaded", "a")
+    stats.save_upload("Videos/z.mp4", "video", 90_000_000, 60_000, "uploaded", "a")
     sync.add_stats(photos=2, photo_bytes=6_000_000, photo_ms=3000, videos=1, video_bytes=90_000_000, video_ms=60_000)
-    i = sync.insights(0)
+    i = stats.insights(0)
     assert i["upload_ms"] == 63_000
     assert i["photo"]["avg_ms"] == 1500 and i["video"]["avg_ms"] == 60_000
     assert i["photo"]["avg_bytes"] == 150  # library average: a.jpg 100 + b.HEIC 200
@@ -156,11 +157,11 @@ def test_app_log_is_saved(server):
     store.sq("DELETE FROM logs")
     import io
 
-    tee = sync.LogTee(io.StringIO(), "error")
+    tee = stats.LogTee(io.StringIO(), "error")
     tee.write("2026-11-04 10:00:00 Something broke\nsecond line")
     tee.write(" continues\n")
-    sync.flush_logs()
-    texts = [x["text"] for x in sync.app_logs("error")["items"]]
+    stats.flush_logs()
+    texts = [x["text"] for x in stats.app_logs("error")["items"]]
     assert texts == ["second line continues", "Something broke"]  # newest first, time prefix removed
     with urllib.request.urlopen(server + "/api/logs?level=error&q=broke") as r:
         assert [x["text"] for x in json.load(r)["items"]] == ["Something broke"]
@@ -171,7 +172,7 @@ def test_library_warnings_are_one_line_each():
     import logging
 
     store.sq("DELETE FROM logs")
-    tee = sync.LogTee(io.StringIO(), "error")
+    tee = stats.LogTee(io.StringIO(), "error")
     handler = logging.StreamHandler(tee)
     handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
     logger = logging.getLogger("urllib3.test")
@@ -180,8 +181,8 @@ def test_library_warnings_are_one_line_each():
         logger.warning("Retrying (Retry(total=5)) after connection broken by " + "x" * 200)
     finally:
         logger.removeHandler(handler)
-    sync.flush_logs()
-    items = sync.app_logs("error")["items"]
+    stats.flush_logs()
+    items = stats.app_logs("error")["items"]
     assert len(items) == 1 and items[0]["level"] == "warning" and items[0]["text"].endswith("x" * 200)
 
 
@@ -241,7 +242,7 @@ def test_old_activity_is_relabelled():
         ("Deleted b.jpg in Google Photos to upload it again for free", "info"),
     ):
         store.save_event(time.time(), kind, text)
-    sync.init_events()
+    stats.init_events()
     assert [k for (k,) in store.sq("SELECT kind FROM events ORDER BY rowid")] == [
         "fixed",
         "freed",

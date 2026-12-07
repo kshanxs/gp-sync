@@ -14,6 +14,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 import config
 import google_accounts
 import settings
+import stats
 import store
 import sync
 
@@ -451,14 +452,14 @@ def test_activity_is_saved_and_filtered(media):
     store.sq("DELETE FROM events")
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), sync.scan())
     store.log("Settings saved", "info")
-    everything = sync.activity()["items"]
+    everything = stats.activity()["items"]
     assert [e["kind"] for e in everything][:1] == ["info"]  # newest first
-    assert [e["name"] for e in sync.activity("uploaded")["items"]] == ["Photos/trip/a.jpg"]
-    assert [e["name"] for e in sync.activity("exists")["items"]] == ["Photos/b.HEIC"]
-    assert len(sync.activity("failed")["items"]) == 1
-    assert sync.activity(query="b.HEIC")["items"][0]["kind"] == "exists"
+    assert [e["name"] for e in stats.activity("uploaded")["items"]] == ["Photos/trip/a.jpg"]
+    assert [e["name"] for e in stats.activity("exists")["items"]] == ["Photos/b.HEIC"]
+    assert len(stats.activity("failed")["items"]) == 1
+    assert stats.activity(query="b.HEIC")["items"][0]["kind"] == "exists"
     oldest = everything[-1]["time"]
-    assert sync.activity(before=oldest)["items"] == []
+    assert stats.activity(before=oldest)["items"] == []
 
 
 def test_activity_api(server, media):
@@ -470,10 +471,10 @@ def test_activity_api(server, media):
 
 def test_old_activity_is_pruned():
     store.sq("DELETE FROM events")
-    store.save_event(sync.time.time() - (sync.EVENT_DAYS + 1) * 86400, "info", "ancient")
+    store.save_event(sync.time.time() - (stats.EVENT_DAYS + 1) * 86400, "info", "ancient")
     store.save_event(sync.time.time(), "info", "fresh")
-    sync.init_events()
-    assert [e["text"] for e in sync.activity()["items"]] == ["fresh"]
+    stats.init_events()
+    assert [e["text"] for e in stats.activity()["items"]] == ["fresh"]
 
 
 def test_resource_readers():

@@ -11,6 +11,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
 import google_accounts
+import stats
 import store
 import sync
 
@@ -178,7 +179,7 @@ def test_history_window(clean_stats):
     sync.add_stats(sync.time.time() - 400 * 86400, photos=1)
     sync.add_stats(sync.time.time(), photos=1)
     assert len(sync.history(30, 0)["data"]) == 1
-    assert sync.totals()["photos"] == 2
+    assert stats.totals()["photos"] == 2
 
 
 def test_backfill_from_existing_uploads(clean_stats, media):
@@ -192,14 +193,14 @@ def test_backfill_from_existing_uploads(clean_stats, media):
         )
     sync.backfill_stats()
     sync.backfill_stats()  # second run must not double count
-    tot = sync.totals()
+    tot = stats.totals()
     assert (tot["photos"], tot["videos"], tot["existing"], tot["photo_bytes"]) == (1, 1, 1, 5)
 
 
 def test_upload_records_daily_stats(clean_stats, media):
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
-    tot = sync.totals()
+    tot = stats.totals()
     assert (tot["photos"], tot["existing"], tot["failed"], tot["photo_bytes"]) == (1, 1, 1, 100)
 
 

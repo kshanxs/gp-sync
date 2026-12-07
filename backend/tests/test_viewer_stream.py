@@ -11,6 +11,7 @@ import pytest
 from helpers import post
 
 import config
+import stats
 import store
 import sync
 
@@ -104,7 +105,7 @@ def test_upload_in_pieces_and_resume(server, uploads):
     code, r = piece(server, uid, "VID_1.mp4", 4000, len(data), data[4000:], folder="Goa Trip")
     assert code == 200 and r["saved"] == "Photos/Uploads/Goa Trip/VID_1.mp4"
     assert (config.MEDIA / r["saved"]).read_bytes() == data
-    assert not list((uploads / sync.CHUNKS).glob("*.part"))
+    assert not list((uploads / stats.CHUNKS).glob("*.part"))
     _, _, body = get(server, "/api/upload")
     assert "Goa Trip" in json.loads(body)["folders"]
 
@@ -118,14 +119,14 @@ def test_piece_checks(server, uploads):
 
 
 def test_stale_pieces_are_cleaned(uploads):
-    d = uploads / sync.CHUNKS
+    d = uploads / stats.CHUNKS
     d.mkdir(exist_ok=True)
     old = d / "old-upload-1.part"
     old.write_bytes(b"x")
     import os
 
     os.utime(old, (0, 0))
-    sync.clean_chunks()
+    stats.clean_chunks()
     assert not old.exists()
 
 
