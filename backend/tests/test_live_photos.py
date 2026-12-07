@@ -13,6 +13,7 @@ from gpmc.models import MediaItem
 from helpers import FakeClient
 from PIL import Image
 
+import google_library
 import livephoto
 import store
 import sync
@@ -325,7 +326,7 @@ class FakeDownload:
 def separate(iphone, tmp_path, monkeypatch):
     """The pair is in Google as two items: the still (a favourite) and the video."""
     still, mov = iphone
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     SERVED.clear()
     monkeypatch.setattr("requests.get", lambda url, **kw: FakeDownload(SERVED.get(url.rsplit("/", 1)[-1], b"")))
     now = time.time()
@@ -333,7 +334,7 @@ def separate(iphone, tmp_path, monkeypatch):
         st = path.stat()
         store.q("INSERT INTO files (path, size, mtime, status, media_key, account, updated) VALUES (?,?,?,?,?,?,?)",
                (str(path), st.st_size, st.st_mtime, "exists", key, ACC, now))  # fmt: skip
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as s:
         s.update([gitem("OLDSTILL", b64(still.read_bytes()), is_favorite=True, caption="Goa"),
@@ -421,11 +422,11 @@ def test_a_photo_in_googles_trash_is_left_alone(separate):
 
 
 def test_free_storage_and_copies_skip_motion_photos(tmp_path, monkeypatch, media):
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     for acc in (ACC, "other@example.com"):
-        db = sync._library_db(acc)
+        db = google_library._library_db(acc)
         db.parent.mkdir(parents=True)
-    with Storage(sync._library_db(ACC)) as s:
+    with Storage(google_library._library_db(ACC)) as s:
         s.update([
             MediaItem(media_key="LIVE", file_name="a.heic", dedup_key="d1", is_canonical=True, type=1, caption=None,
                       collection_id="", size_bytes=10, quota_charged_bytes=10, origin="self", content_version=1,
@@ -434,7 +435,7 @@ def test_free_storage_and_copies_skip_motion_photos(tmp_path, monkeypatch, media
                       collection_id="", size_bytes=10, quota_charged_bytes=10, origin="self", content_version=1,
                       utc_timestamp=1, server_creation_timestamp=0),
         ])  # fmt: skip
-    with Storage(sync._library_db("other@example.com")) as s:
+    with Storage(google_library._library_db("other@example.com")) as s:
         s.update([])
     store.q("DELETE FROM reclaim")
     store.q("DELETE FROM copyjobs")
@@ -575,9 +576,9 @@ def test_a_png_named_heic_is_left_as_it_is(separate):
 
 def test_a_new_upload_google_never_plays_sends_its_video_alone(iphone, tmp_path, monkeypatch):
     _still, _mov = iphone
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     sync.upload_all(Recorder(), [i for i in sync.scan() if "iPhone" in i[0]])
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as s:
         s.update([gitem("key-aaa.MP.HEIC", "N" * 27)])

@@ -15,6 +15,7 @@ from helpers import post
 from test_dates import ACC, DAY, GpmcLike
 
 import config
+import google_library
 import metrics
 import settings
 import snapchat
@@ -100,7 +101,7 @@ def snaps(media, tmp_path, monkeypatch):
     sync._snap_dirty.clear()
     sync._snap_tried.clear()
     sync.snapchat_state.clear()
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(snapchat, "SHAPE_MEMORIES", 1)  # a handful of test memories still get searched by look
     monkeypatch.setattr(sync, "SNAP_PRINT_GAP", 0)
     monkeypatch.setitem(store.state, "phase", "idle")
@@ -111,7 +112,7 @@ def snaps(media, tmp_path, monkeypatch):
 
 
 def library(*items):
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update(list(items))

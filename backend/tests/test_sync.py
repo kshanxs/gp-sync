@@ -11,6 +11,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
 import google_accounts
+import google_library
 import metrics
 import stats
 import store
@@ -73,7 +74,7 @@ def http_error(code):
     ],
 )
 def test_outage_kind(error, expected):
-    result = sync.outage_kind(error)
+    result = google_library.outage_kind(error)
     assert (expected in result) if expected else result == ""
 
 

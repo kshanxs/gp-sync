@@ -8,6 +8,7 @@ from gpmc.db import Storage
 from test_free_storage import item
 
 import google_accounts
+import google_library
 import settings
 import store
 import sync
@@ -36,9 +37,9 @@ def two(media, tmp_path, monkeypatch):
     store.q("DELETE FROM prechecks")
     store.q("DELETE FROM hashes")
     google_accounts.save_account(SECOND)
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
-    sync._library_db(TWO).parent.mkdir(parents=True)
-    sync._library_db(MAIN).parent.mkdir(parents=True)
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
+    google_library._library_db(TWO).parent.mkdir(parents=True)
+    google_library._library_db(MAIN).parent.mkdir(parents=True)
     settings.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
     sync.scan()
     yield
@@ -77,7 +78,7 @@ def test_nothing_is_sent_to_the_account_while_it_is_checked(two):
 
 def test_matches_are_recorded_without_uploading_and_the_rest_waits(two):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN]})
-    lib = Lib(sync._library_db(TWO), [b"x" * 100])  # Google already has trip/a.jpg
+    lib = Lib(google_library._library_db(TWO), [b"x" * 100])  # Google already has trip/a.jpg
     c = run(TWO, lib)
     assert lib.reads == 1
     assert (c["state"], c["total"], c["matched"], c["new"], c["new_bytes"]) == ("ready", 2, 1, 1, 200)
@@ -97,24 +98,24 @@ def test_matches_are_recorded_without_uploading_and_the_rest_waits(two):
 
 def test_files_already_hashed_are_not_read_again(two, monkeypatch):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN]})
-    run(TWO, Lib(sync._library_db(TWO), []))
+    run(TWO, Lib(google_library._library_db(TWO), []))
     assert store.q("SELECT COUNT(*) FROM hashes")[0][0] == 2
     monkeypatch.setattr(sync.media, "sha1_file", lambda p: pytest.fail("read again"))
     sync.precheck_retry(TWO)  # only failed checks go again: make it wait by hand
     store.q("UPDATE prechecks SET state='waiting'")
-    assert run(TWO, Lib(sync._library_db(TWO), []))["new"] == 2
+    assert run(TWO, Lib(google_library._library_db(TWO), []))["new"] == 2
 
 
 def test_a_new_main_account_is_checked_into_the_backup_records(two):
     add_two({"Photos": [TWO, MAIN], "Videos": [MAIN]})
-    run(TWO, Lib(sync._library_db(TWO), [b"y" * 200]))
+    run(TWO, Lib(google_library._library_db(TWO), [b"y" * 200]))
     row = store.q("SELECT status, account, error FROM files WHERE path LIKE '%b.HEIC'")[0]
     assert row == ("exists", TWO, sync.PRECHECK_NOTE)
 
 
 def test_a_failed_check_can_be_tried_again_or_skipped(two):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN]})
-    c = run(TWO, Lib(sync._library_db(TWO), [], fail=RuntimeError("Google is busy")))
+    c = run(TWO, Lib(google_library._library_db(TWO), [], fail=RuntimeError("Google is busy")))
     assert c["state"] == "failed" and "Google is busy" in c["error"]
     sync.precheck_retry(TWO)
     assert sync.precheck_list()[0]["state"] == "waiting"
@@ -138,7 +139,7 @@ def test_settings_and_start_over_http(two, server):
 
 def test_an_accounts_library_is_read_once_for_all_its_folders(two, monkeypatch):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]})
-    lib = Lib(sync._library_db(TWO), [b"x" * 100])
+    lib = Lib(google_library._library_db(TWO), [b"x" * 100])
     monkeypatch.setattr(sync, "_reclaim_client", lambda a: lib)
     sync._precheck_account(TWO, ["Photos", "Videos"])
     assert lib.reads == 1
@@ -148,7 +149,9 @@ def test_an_accounts_library_is_read_once_for_all_its_folders(two, monkeypatch):
 
 def test_a_failed_read_is_tried_again_for_the_next_folder(two, monkeypatch):
     add_two({"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]})
-    libs = iter([Lib(sync._library_db(TWO), [], fail=RuntimeError("busy")), Lib(sync._library_db(TWO), [])])
+    libs = iter(
+        [Lib(google_library._library_db(TWO), [], fail=RuntimeError("busy")), Lib(google_library._library_db(TWO), [])]
+    )
     monkeypatch.setattr(sync, "_reclaim_client", lambda a: next(libs))
     sync._precheck_account(TWO, ["Photos", "Videos"])
     assert [c["state"] for c in sync.precheck_list()] == ["failed", "ready"]
@@ -160,5 +163,5 @@ def test_unreadable_files_are_left_out_not_fatal(two, monkeypatch):
     monkeypatch.setattr(
         sync.media, "sha1_file", lambda p: (_ for _ in ()).throw(OSError()) if p.endswith("HEIC") else real(p)
     )
-    c = run(TWO, Lib(sync._library_db(TWO), [b"x" * 100]))
+    c = run(TWO, Lib(google_library._library_db(TWO), [b"x" * 100]))
     assert (c["state"], c["total"], c["matched"], c["new"]) == ("ready", 1, 1, 0)

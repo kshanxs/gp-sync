@@ -8,6 +8,7 @@ from blackboxprotobuf import encode_message
 from gpmc.db import Storage
 from test_live_photos import gitem
 
+import google_library
 import store
 import sync
 
@@ -39,7 +40,7 @@ def test_plain_keys_and_real_messages_are_unchanged():
 
 def test_files_that_failed_this_way_are_fixed(media, tmp_path, monkeypatch):
     acc = "test@example.com"
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     (media / "Photos").mkdir(exist_ok=True)
     there, missing = media / "Photos" / "there.jpg", media / "Photos" / "missing.jpg"
     there.write_bytes(b"photo in google")
@@ -49,7 +50,7 @@ def test_files_that_failed_this_way_are_fixed(media, tmp_path, monkeypatch):
         store.q("INSERT OR REPLACE INTO files (path, size, mtime, status, media_key, error, attempts, updated, account) "  # noqa: E501
                "VALUES (?,?,?,'failed',NULL,?,3,?,?)", (str(p), 1, 1, err, time.time(), acc))  # fmt: skip
     dedup = sync._b64_hash(hashlib.sha1(there.read_bytes()).digest())
-    db = sync._library_db(acc)
+    db = google_library._library_db(acc)
     db.parent.mkdir(parents=True)
     with Storage(db) as s:
         s.update([gitem(TRICKY, dedup)])

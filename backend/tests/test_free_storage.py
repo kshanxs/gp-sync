@@ -10,6 +10,7 @@ from gpmc.db import Storage
 from gpmc.models import MediaItem
 
 import config
+import google_library
 import settings
 import stats
 import store
@@ -105,11 +106,11 @@ class FakeClient:
 
 @pytest.fixture
 def library(tmp_path, monkeypatch, media):
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(sync, "RECLAIM_DIR", tmp_path / "reclaim")
     sync.reclaim_state.clear()
     store.q("DELETE FROM reclaim")
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
         st.update(
@@ -237,7 +238,7 @@ def test_a_broken_checksum_from_google_is_skipped(library):
     step(client)
     assert ("delete", [b64(DATA)]) in client.api.calls and client.uploads
     assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "checking"
-    assert not sync._is_hash("{'14': 1}") and sync._is_hash(b64(DATA))
+    assert not google_library._is_hash("{'14': 1}") and google_library._is_hash(b64(DATA))
 
 
 class StubbornApi(FakeApi):
@@ -340,8 +341,8 @@ def test_one_login_per_account(monkeypatch):
     import gpmc
 
     monkeypatch.setattr(gpmc, "Client", Client)
-    monkeypatch.setattr(sync, "_clients", {})
-    assert sync._reclaim_client(ACC) is sync._reclaim_client(ACC)
+    monkeypatch.setattr(google_library, "_clients", {})
+    assert google_library._reclaim_client(ACC) is google_library._reclaim_client(ACC)
     assert len(made) == 1
 
 
@@ -808,7 +809,7 @@ def test_each_account_reports_what_still_counts(library):
 
 
 def test_an_unread_library_reports_nothing_counted(tmp_path, monkeypatch, media):
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "none")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "none")
     assert sync.storage_summary()[ACC]["counted"] is None
 
 
@@ -843,7 +844,7 @@ def test_a_download_cut_off_by_the_network_is_tried_again():
     """A connection that breaks mid-download is the network's fault, not the item's: it stays queued."""
     import requests
 
-    assert "No connection" in sync.outage_kind(requests.exceptions.ChunkedEncodingError("IncompleteRead"))
+    assert "No connection" in google_library.outage_kind(requests.exceptions.ChunkedEncodingError("IncompleteRead"))
 
 
 def test_one_trip_to_google_makes_both_thumbnail_sizes(library, monkeypatch):
@@ -944,12 +945,12 @@ def test_freed_originals_left_in_the_trash_are_emptied(library):
     for key, dedup, new in (("OLDBIG", b64(DATA), "NEWBIG"), ("OLDSMALL", b64(b"small"), "NEWSMALL")):
         store.q("INSERT INTO reclaim (account, media_key, dedup_key, name, state, new_key, updated) "
                "VALUES (?, ?, ?, ?, 'done', ?, 0)", (ACC, key, dedup, key, new))  # fmt: skip
-    sync._trash_tried.clear()
+    google_library._trash_tried.clear()
     client = FakeClient(library, set())
-    assert sync.empty_freed_trash(client, ACC, now=1000) == 1
+    assert google_library.empty_freed_trash(client, ACC, now=1000) == 1
     assert client.api.calls == [("delete", [b64(DATA)])]
-    assert sync.empty_freed_trash(client, ACC, now=1000 + 60) == 0  # not again within the hour
-    assert sync.empty_freed_trash(client, ACC, now=1000 + sync.TRASH_RETRY) == 1
+    assert google_library.empty_freed_trash(client, ACC, now=1000 + 60) == 0  # not again within the hour
+    assert google_library.empty_freed_trash(client, ACC, now=1000 + google_library.TRASH_RETRY) == 1
     # And Using storage counts the Trash, as Google One does.
     r = sync.storage_report(ACC)
     assert r["trash"] == {"count": 3, "bytes": len(DATA) + 5 + 5}  # with the fixture's TRASHED

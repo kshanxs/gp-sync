@@ -18,6 +18,7 @@ from gpmc.models import MediaItem
 from helpers import post
 
 import config
+import google_library
 import media
 import settings
 import store
@@ -146,7 +147,7 @@ def dates(media, tmp_path, monkeypatch):
     store.q("DELETE FROM albums")
     store.q("DELETE FROM copies")
     sync._dates_checked.clear()
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     sync.dates_state.clear()
     monkeypatch.setitem(store.state, "phase", "idle")  # date checks only run while idle
     for p in list(config.MEDIA.rglob("*")):
@@ -281,7 +282,7 @@ def test_fix_round_trip(dates):
            "VALUES (?,?,?,'exists','OLD',?,?,?)",
            (str(early), len(snap), early.stat().st_mtime, ACC, sha1hex, 1))  # fmt: skip
     sync.dates_some()
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
         st.update([library_item(sha1hex, 1_700_000_000 + 3 * DAY, is_favorite=True, caption="Shimla")])
@@ -333,7 +334,7 @@ def test_date_report_does_not_invent_google_date(dates):
     assert item["google"] is None and item["google_source"] == "unknown"
     assert item["best"] == 1_700_000_000 and not item["google_url"]
 
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha1hex, 1_700_000_000 + DAY)])
@@ -370,7 +371,7 @@ def test_an_earlier_date_in_google_is_kept(dates):
     store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'exists','OLD',?,?,1)", (str(p), len(snap), p.stat().st_mtime, ACC, sha1hex))  # fmt: skip
     sync.date_facts(str(p), len(snap), p.stat().st_mtime)
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
         st.update([library_item(sha1hex, 1_700_000_000 - 60 * DAY)])

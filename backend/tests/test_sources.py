@@ -15,6 +15,7 @@ from test_dates import ACC, DAY, GpmcLike, jpeg, library_item, put, upload
 from test_dates import dates as dates  # the fixture
 
 import config
+import google_library
 import provenance
 import settings
 import store
@@ -272,7 +273,7 @@ def test_nothing_in_google_until_asked_then_album_caption_archive(src):
 
     sha = hashlib.sha1(snap.read_bytes()).hexdigest()
     dedup = sync._b64_hash(bytes.fromhex(sha))
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha, 1_790_000_000)])
@@ -297,7 +298,7 @@ def test_own_caption_is_never_replaced(src):
     snap, client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
     sync.dates_some()
     sha = hashlib.sha1(snap.read_bytes()).hexdigest()
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha, 1_790_000_000, caption="Manali trip")])
@@ -409,7 +410,7 @@ def test_one_missing_item_doesnt_block_the_album(src):
     sha = hashlib.sha1(data).hexdigest()
     store.q("INSERT OR REPLACE INTO files (path, status, account, sha1, media_key, updated) VALUES (?,?,?,?,?,?)",
            ("/media/p3.jpg", "uploaded", ACC, sha, "K3", 1))  # fmt: skip
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     item = library_item(sha, 1_790_000_000)
     item.media_key = "NEW3"

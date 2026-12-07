@@ -14,6 +14,7 @@ from test_free_storage import item
 
 import config
 import google_accounts
+import google_library
 import settings
 import store
 import sync
@@ -46,7 +47,7 @@ def sent(name, account=MAIN, key=None, when=1000.0, table="files"):
 
 
 def library(account, *items, read=2000.0):
-    db = sync._library_db(account)
+    db = google_library._library_db(account)
     db.parent.mkdir(parents=True, exist_ok=True)
     db.unlink(missing_ok=True)
     with Storage(db) as st:
@@ -90,7 +91,7 @@ class Client:
 
 @pytest.fixture
 def gone(media, tmp_path, monkeypatch):
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     tables = ("copies", "gone_kept", "gone_seen", "gone_removed", "reclaim", "live_fix", "snap_items", "snap_copies")
     for t in tables:
         store.q(f"DELETE FROM {t}")

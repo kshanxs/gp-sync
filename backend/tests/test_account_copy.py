@@ -10,6 +10,7 @@ from gpmc.db import Storage
 from test_free_storage import DATA, FakeClient, FakeResponse, b64, item
 
 import google_accounts
+import google_library
 import store
 import sync
 
@@ -28,7 +29,7 @@ class SkippingClient(FakeClient):
 @pytest.fixture
 def libs(tmp_path, monkeypatch, media):
     google_accounts.save_account(SECOND_AUTH)
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     monkeypatch.setattr(sync, "COPY_DIR", tmp_path / "copy")
     sync.copy_state.clear()
     store.q("DELETE FROM copyjobs")
@@ -45,7 +46,7 @@ def libs(tmp_path, monkeypatch, media):
         ]),
         (DST, [item("THERE", data=b"both")]),
     ):  # fmt: skip
-        db = sync._library_db(acc)
+        db = google_library._library_db(acc)
         db.parent.mkdir(parents=True)
         with Storage(db) as st:
             st.update(items)
@@ -198,7 +199,7 @@ def test_start_does_not_override_manual_pause(libs):
 
 
 def test_copy_requires_both_read_libraries(libs, tmp_path, monkeypatch):
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "empty")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "empty")
     with pytest.raises(ValueError, match="library"):
         sync.copy_start(SRC, DST, keys=["CLIP"])
     with pytest.raises(ValueError, match="libraries"):
