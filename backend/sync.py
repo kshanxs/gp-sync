@@ -32,6 +32,7 @@ from pathlib import Path
 
 import cache
 import config
+import google_library
 import livephoto
 import media
 import notify
@@ -76,13 +77,21 @@ from google_accounts import (
     save_account,
 )
 from google_library import (
+    _delete_in_google,
+    _digest,
     _is_hash,
     _library_db,
     _library_items,
     _library_rows,
     _library_stamp,
+    _main_account,
     _reclaim_client,
+    _refresh_lock,
+    _refreshing,
+    _reupload,
+    _seconds,
     outage_kind,
+    reclaim_wake,
     update_library,
 )
 from metrics import (
@@ -1151,7 +1160,7 @@ def upload_all(client, todo, account="", st=None, lane=False):
             if motion:
                 send, send_digest = motion, media.sha1_file(motion)
                 cur["bytes_total"] = motion.stat().st_size
-            with Progress(disable=True) as bar, upload_date(client, when, mtime):
+            with Progress(disable=True) as bar, google_library.upload_date(client, when, mtime):
                 result = client._upload_file(
                     send, send_digest, bar, force_upload=False, use_quota=False, saver=False,
                     progress_callback=progress,
@@ -2086,21 +2095,14 @@ def status_body():
 
 RECLAIM_DIR = DATA / "reclaim"
 RECLAIM_KINDS = {1: "photo", 2: "video"}
-reclaim_wake = threading.Event()
 # Progress and the last error, per account: every account has a worker of its own, so one account's
 # long library read or download never holds up another's.
 reclaim_state = collections.defaultdict(lambda: {"current": None, "error": "", "jobs": {}})
-_refreshing = set()  # accounts whose library list is being read
 
 
 def reclaim_blocked(account):
     """True after Google counted one of our re-uploads: then nothing more is moved."""
     return bool(q("SELECT 1 FROM reclaim WHERE account=? AND state='counts' LIMIT 1", (account,)))
-
-
-def _seconds(ts):
-    ts = int(ts or 0)
-    return ts / 1000 if ts > 10**11 else ts  # Google sends milliseconds
 
 
 def storage_report(account, limit=500, kind="all"):
@@ -2665,10 +2667,6 @@ def _set_reclaim(account, key, state_, error="", **cols):
     notify_change()
 
 
-def _digest(dedup):
-    return base64.urlsafe_b64decode(dedup + "=" * (-len(dedup) % 4))
-
-
 def uploads_paused(account=None):
     """Folder uploads are paused: for every account (Sync's Pause all, kept in PAUSE_FILE), or for
     this one (its own Pause on Sync)."""
@@ -3186,76 +3184,12 @@ def caption_repair_step(account, make_client=None):
     return True
 
 
-def _reupload(client, path, dedup, size, key, track, when=None):
-    """Upload the downloaded original the free way, dated `when` (unix seconds: the date Google
-    showed for it, so items without a date inside keep their place in the timeline). Returns the new
-    media key, or None if Google still has the old one (then nothing is uploaded)."""
-    from rich.progress import Progress
-
-    phases = []
-
-    def progress(ev):
-        phases.append(ev.get("phase"))
-        if ev.get("phase") == "uploading":
-            track["current"] = {
-                **(track.get("current") or {}),
-                "key": key,
-                "step": "uploading",
-                "done": ev.get("bytes_completed") or 0,
-                "total": size,
-            }
-
-    digest = base64.urlsafe_b64decode(dedup + "=" * (-len(dedup) % 4))
-    with Progress(disable=True) as bar, upload_date(client, when):
-        result = client._upload_file(
-            path, digest, bar, force_upload=False, use_quota=False, saver=False, progress_callback=progress
-        )
-    if "skipped" in phases:
-        return None
-    return next(iter(result.values()), "") or None
-
-
 def _local_copy_ok(local, dedup):
     """The downloaded copy is still here and still exactly Google's original."""
     try:
         return bool(local) and Path(local).is_file() and _b64_hash(media.sha1_file(local)) == dedup
     except OSError:
         return False
-
-
-def _delete_in_google(client, dedup, *also, media_key=None):
-    """Delete one item in Google Photos for good: into Google's Trash, then out of it (an item in the
-    Trash would block the new upload). Only called once the original is safe here, checked byte for
-    byte. Returns True once Google no longer has it, by its dedup key or the other checksums `also`.
-    `media_key`: the original's key. Another item found by one of `also` (GP Sync's own free upload of
-    an edited copy, from an earlier try) is then not taken for the original."""
-    keys = [d for d in dict.fromkeys([dedup, *also]) if _is_hash(d)]
-    if not keys:
-        raise RuntimeError("Google gave no usable checksum for this item")
-
-    def still_there(d):
-        found = client.api.find_remote_media_by_hash(_digest(d))
-        return bool(found) and (d == keys[0] or media_key is None or found == media_key)
-
-    try:
-        client.api.move_remote_media_to_trash([keys[0]])
-    except Exception as e:  # already in the Trash (deleted by hand): deleting it from there still works
-        if outage_kind(e):
-            raise
-    client.api.delete_remote_media_permanently([keys[0]])
-    for wait in (0, 1, 2, 4):  # Google can take a moment to forget it
-        time.sleep(wait)
-        if not any(still_there(d) for d in keys):
-            # Google can take a moment to put it in the Trash, and a delete sent before that does
-            # nothing: the item then waits in the Trash, still counted (its checksum isn't found
-            # there). So once more, now that it is there; empty_freed_trash catches what's left.
-            try:
-                client.api.delete_remote_media_permanently([keys[0]])
-            except Exception as e:
-                if outage_kind(e):
-                    raise
-            return True
-    return False
 
 
 OURS_COUNT = "GP Sync's own uploads count against storage in this account: nothing deleted"
@@ -3693,7 +3627,7 @@ def _live_send(client, account, still, mov, track, when=None):
                 track["current"] = {"key": rel(still), "step": "uploading", "done": ev.get("bytes_completed") or 0,
                                     "total": size}  # fmt: skip
 
-        with Progress(disable=True) as bar, upload_date(client, when):
+        with Progress(disable=True) as bar, google_library.upload_date(client, when):
             result = client._upload_file(
                 motion, digest, bar, force_upload=False, use_quota=False, saver=False, progress_callback=progress
             )
@@ -4483,9 +4417,6 @@ def refresh_library(account, make_client=None):
         notify_change()
 
 
-_refresh_lock = threading.Lock()
-
-
 def _take_refresh(account):
     """True (once) if someone asked for this account's library to be read."""
     with _refresh_lock:
@@ -4905,45 +4836,6 @@ def best_date(path, size, mtime, sha1hex, fingerprint=True, facts=None):
         if times and min(times) < mtime - 1:
             return float(min(times)), "copy"
     return float(mtime), "file"
-
-
-_upload_when = threading.local()  # the date this thread's next commit sends, if any
-
-
-@contextlib.contextmanager
-def upload_date(client, when, mtime=None):
-    """Upload with `when` (unix seconds) as the date, instead of the file's modified time that gpmc
-    sends. One login (client) is shared by every worker of an account, which upload at the same
-    time: the date is kept per thread, so it never reaches another worker's upload. Nothing changes
-    when there is no date to send."""
-    if when is None or (mtime is not None and int(when) == int(mtime)):
-        yield
-        return
-    api = client.api
-    original = getattr(api, "commit_upload", None)
-    if original is None:  # not gpmc (tests): nothing to wrap
-        yield
-        return
-    if not getattr(original, "_gp_dated", False):  # wrapped once, for good
-
-        def commit(*args, **kwargs):
-            when_ = getattr(_upload_when, "value", None)
-            if when_ is not None:
-                kwargs["upload_timestamp"] = int(when_)
-            return original(*args, **kwargs)
-
-        commit._gp_dated = True
-        api.commit_upload = commit
-    _upload_when.value = when
-    try:
-        yield
-    finally:
-        _upload_when.value = None
-
-
-def _main_account(account):
-    accs = accounts()
-    return account or (accs[0][0] if accs else "")
 
 
 def undated_paths():
@@ -6063,7 +5955,7 @@ def _snap_upload(client, account, path, taken, size, track):
             track["current"] = {"key": name, "step": "uploading", "done": ev.get("bytes_completed") or 0,
                                 "total": size}  # fmt: skip
 
-    with Progress(disable=True) as bar, upload_date(client, taken):
+    with Progress(disable=True) as bar, google_library.upload_date(client, taken):
         result = client._upload_file(
             Path(path), digest, bar, force_upload=False, use_quota=False, saver=False, progress_callback=progress
         )

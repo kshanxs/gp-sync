@@ -4,6 +4,7 @@ import threading
 import time
 
 import albums
+import google_library
 import store
 import sync
 
@@ -67,7 +68,7 @@ def test_downloads_reserve_disk_space(monkeypatch):
 def test_status_lists_background_work_per_account():
     sync.reclaim_state.clear()
     sync.copy_state.clear()
-    sync._refreshing.add("c@x.com")
+    google_library._refreshing.add("c@x.com")
     # Free storage works on several items at once: each has its own progress.
     sync.reclaim_state["a@x.com"]["jobs"]["K"] = {
         "current": {"key": "K", "step": "deleting", "done": 0, "total": 9, "name": "a.jpg"}
@@ -79,6 +80,6 @@ def test_status_lists_background_work_per_account():
     assert {"kind": "library", "account": "c@x.com"} in jobs
     assert {"kind": "storage", "account": "a@x.com", "name": "a.jpg", "step": "deleting", "done": 0, "total": 9} in jobs
     assert any(j["kind"] == "copy" and j["to"] == "b@x.com" and j["done"] == 3 for j in jobs)
-    sync._refreshing.clear()
+    google_library._refreshing.clear()
     sync.reclaim_state.clear()
     sync.copy_state.clear()

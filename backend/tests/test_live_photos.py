@@ -633,13 +633,13 @@ def dated_still(path):
 
 def dates_sent(monkeypatch):
     sent = []
-    real = sync.upload_date
+    real = google_library.upload_date
 
     def spy(client, when, mtime=None):
         sent.append(when)
         return real(client, when, mtime)
 
-    monkeypatch.setattr(sync, "upload_date", spy)
+    monkeypatch.setattr(google_library, "upload_date", spy)
     return sent
 
 

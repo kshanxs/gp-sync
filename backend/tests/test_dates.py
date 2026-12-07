@@ -192,7 +192,7 @@ def test_upload_dates_stay_in_their_own_thread(dates):
     sent = {}
 
     def dated():
-        with sync.upload_date(client, 1_600_000_000):
+        with google_library.upload_date(client, 1_600_000_000):
             inside.set()
             other.wait(2)
             sent["dated"] = client.api.commit_upload(upload_response_decoded={}, file_name="a", sha1_hash=b"a",
@@ -433,7 +433,7 @@ def test_fix_retries_when_google_keeps_it_and_recheck_retries_now(dates, server,
     assert not sync.datefix_step(lambda _account: client)
     assert client.api.sent == []  # nothing uploaded while Google still has them
     assert all(store.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)] for p in paths)
-    sync.reclaim_wake.clear()
+    google_library.reclaim_wake.clear()
 
     # Retry now: only the selected file of this account; another account and invalid paths are ignored.
     client.api.google.remove(hashlib.sha1(paths[0].read_bytes()).digest())
@@ -442,7 +442,7 @@ def test_fix_retries_when_google_keeps_it_and_recheck_retries_now(dates, server,
         json.dumps({"account": ACC, "paths": ["Photos/one.jpg", "Photos/other.jpg", "../other.jpg"]}).encode(),
     )
     assert code == 200 and json.loads(body) == {"queued": 1}
-    assert sync.reclaim_wake.is_set()
+    assert google_library.reclaim_wake.is_set()
     assert sync.datefix_step(lambda _account: client)
     assert len(client.api.sent) == 1
     assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(paths[0]),)) == [("done",)]
