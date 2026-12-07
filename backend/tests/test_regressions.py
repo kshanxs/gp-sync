@@ -12,6 +12,7 @@ from helpers import FAKE_AUTH, post
 
 import config
 import media
+import settings
 import store
 import sync
 
@@ -30,7 +31,7 @@ def uploads(media, monkeypatch):
 
 @pytest.mark.parametrize("tz", [330, 345, -210])
 def test_next_window_opens_on_the_local_hour(tz):
-    st = sync._merge(sync.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": 1, "end": 7}})
+    st = settings._merge(settings.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": 1, "end": 7}})
     st["tz_offset_min"] = tz
     noon = 1_800_000_000 // 86400 * 86400 + 12 * 3600 - tz * 60 + 60  # 12:01 local
     t = sync.next_window(st, noon)

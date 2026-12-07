@@ -7,6 +7,7 @@ import pytest
 from gpmc.db import Storage
 from test_free_storage import item
 
+import settings
 import store
 import sync
 
@@ -37,7 +38,7 @@ def two(media, tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
     sync._library_db(TWO).parent.mkdir(parents=True)
     sync._library_db(MAIN).parent.mkdir(parents=True)
-    sync.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
+    settings.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
     sync.scan()
     yield
     store.q("DELETE FROM copies")
@@ -46,7 +47,7 @@ def two(media, tmp_path, monkeypatch):
 
 def add_two(folders):
     before = sync.folder_targets()
-    sync.update_settings({"folders": folders})
+    settings.update_settings({"folders": folders})
     return sync.queue_prechecks(before, sync.folder_targets())
 
 
@@ -59,7 +60,7 @@ def test_only_an_account_added_to_a_folder_already_backed_up_is_checked(two):
     assert add_two({"Photos": [MAIN, TWO], "Videos": [MAIN]}) == 1
     assert [(c["folder"], c["account"], c["state"]) for c in sync.precheck_list()] == [("Photos", TWO, "waiting")]
     # A folder backed up for the first time just syncs: nothing to compare it with yet.
-    sync.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": []}})
+    settings.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": []}})
     assert add_two({"Photos": [MAIN, TWO], "Videos": [TWO]}) == 0
     # Taking the account off the folder drops its check.
     add_two({"Photos": [MAIN], "Videos": [TWO]})

@@ -16,6 +16,7 @@ from test_dates import dates as dates  # the fixture
 
 import config
 import provenance
+import settings
 import store
 import sync
 
@@ -252,7 +253,7 @@ def test_names_and_estimates_feed_the_upload_date(src):
     sync.scan()
     upload(client, snap)  # labelled and estimated right before the upload
     assert client.api.sent == [pytest.approx(sync.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)]
-    sync.update_settings({"sources": {"estimate_dates": False}})
+    settings.update_settings({"sources": {"estimate_dates": False}})
     assert sync.best_date(str(snap), snap.stat().st_size, snap.stat().st_mtime, None)[1] != "estimated"
 
 
@@ -263,7 +264,7 @@ def test_nothing_in_google_until_asked_then_album_caption_archive(src):
     assert not step()  # not asked yet
     assert client.api.albums == {} and client.api.calls == []
 
-    sync.update_settings({"sources": {"asked": True}})
+    settings.update_settings({"sources": {"asked": True}})
     assert step()
     assert list(client.api.albums.values()) == [("Snapchat", ["KEY1"])]
     assert sync.sources_state["needs_library"]  # captions wait for the library list
@@ -279,10 +280,10 @@ def test_nothing_in_google_until_asked_then_album_caption_archive(src):
     assert client.api.calls == [("caption", dedup, "Saved from Snapchat")]
     assert not step()  # all done: nothing again
 
-    sync.update_settings({"sources": {"snapchat": {"archive": True}}})
+    settings.update_settings({"sources": {"snapchat": {"archive": True}}})
     assert step()
     assert client.api.calls[-1] == ("archived", [dedup], True)
-    sync.update_settings({"sources": {"snapchat": {"archive": False, "caption": False}}})
+    settings.update_settings({"sources": {"snapchat": {"archive": False, "caption": False}}})
     with Storage(db) as st:  # Google now shows our caption
         st.update([library_item(sha, 1_790_000_000, caption="Saved from Snapchat")])
     assert step()
@@ -300,7 +301,7 @@ def test_own_caption_is_never_replaced(src):
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha, 1_790_000_000, caption="Manali trip")])
-    sync.update_settings({"sources": {"asked": True}})
+    settings.update_settings({"sources": {"asked": True}})
     sync.sources_step(lambda a: client)
     assert not [c for c in client.api.calls if c[0] == "caption"]
     assert store.sq("SELECT captioned FROM provenance") == [("-",)]
@@ -309,9 +310,9 @@ def test_own_caption_is_never_replaced(src):
 def test_app_album_replaces_the_date_unknown_album(src):
     _, client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
     sync.dates_some()
-    sync.update_settings({"undated": {"asked": True}})
+    settings.update_settings({"undated": {"asked": True}})
     assert sync.own_album_paths() == set()  # sources not chosen yet: Date unknown still gets it
-    sync.update_settings({"sources": {"asked": True}})
+    settings.update_settings({"sources": {"asked": True}})
     assert sync.own_album_paths() == {str(config.MEDIA / "Photos/snap.jpg")}
     assert not sync.undated_album_step(lambda a: client)
 
@@ -319,7 +320,7 @@ def test_app_album_replaces_the_date_unknown_album(src):
 def test_accepting_estimates_queues_fix_dates(src):
     put("Photos/cam.jpg", exif_jpeg(make="Apple", model="iPhone 16", software="26.5", date="2026:05:01 10:00:00"),
         1_790_000_000)  # fmt: skip
-    sync.update_settings({"sources": {"estimate_dates": False}})  # uploaded with the file time
+    settings.update_settings({"sources": {"estimate_dates": False}})  # uploaded with the file time
     snap, _client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
     sync.dates_some()
     assert sync.sources_accept_dates(["Photos/snap.jpg", "Photos/cam.jpg", "../etc/passwd"]) == {
@@ -331,14 +332,14 @@ def test_accepting_estimates_queues_fix_dates(src):
 
 
 def test_settings_are_checked(src):
-    s = sync.update_settings({"sources": {"snapchat": {"album_name": "  My   snaps ", "archive": 1}}})["sources"]
+    s = settings.update_settings({"sources": {"snapchat": {"album_name": "  My   snaps ", "archive": 1}}})["sources"]
     assert s["snapchat"] == {"album": True, "album_name": "My snaps", "caption": True, "archive": True}
-    s = sync.update_settings({"sources": {"snapchat": {"album_name": ""}}})["sources"]
+    s = settings.update_settings({"sources": {"snapchat": {"album_name": ""}}})["sources"]
     assert s["snapchat"]["album_name"] == "Snapchat"
     with pytest.raises(ValueError):
-        sync.update_settings({"sources": {"snapchat": "on"}})
+        settings.update_settings({"sources": {"snapchat": "on"}})
     with pytest.raises(ValueError):
-        sync.update_settings({"sources": []})
+        settings.update_settings({"sources": []})
 
 
 def test_sources_api(src, server):

@@ -15,6 +15,7 @@ from helpers import post
 from test_dates import ACC, DAY, GpmcLike
 
 import config
+import settings
 import snapchat
 import store
 import sync
@@ -526,7 +527,7 @@ def test_uploads_run_side_by_side_like_a_backup(snaps):
     once), and the page shows each one being worked on."""
     import threading
 
-    sync.update_settings({"upload_workers": 3})
+    settings.update_settings({"upload_workers": 3})
     entries = []
     for n in range(6):
         data = picture(300 + n)

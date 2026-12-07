@@ -13,6 +13,7 @@ from helpers import post
 from test_free_storage import item
 
 import config
+import settings
 import store
 import sync
 
@@ -94,7 +95,7 @@ def gone(media, tmp_path, monkeypatch):
         store.q(f"DELETE FROM {t}")
     store.sq("DELETE FROM media_dates")
     store.sq("DELETE FROM events")
-    sync.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
+    settings.update_settings({"folders": {"Photos": [MAIN], "Videos": [MAIN]}})
     for name in DATA:
         sent(name)
     yield
@@ -207,7 +208,7 @@ def test_never_uploaded_again_by_any_sync(gone):
     assert store.q("SELECT account FROM gone_seen WHERE path=?", (str(config.MEDIA / C),)) == [(MAIN,)]
     store.q("DELETE FROM files WHERE path=?", (str(config.MEDIA / C),))  # even with no upload record
     sync.save_account(SECOND)
-    sync.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]}})  # a new account too
+    settings.update_settings({"folders": {"Photos": [MAIN, TWO], "Videos": [MAIN, TWO]}})  # a new account too
     todo = sync.scan()
     assert not [t for t in todo if t[0].endswith("c.mp4")]
     assert store.state["folders"]["Videos"]["synced_files"] == 1

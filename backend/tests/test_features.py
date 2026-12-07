@@ -12,6 +12,7 @@ import pytest
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
 import config
+import settings
 import store
 import sync
 
@@ -38,16 +39,16 @@ def test_default_folders_are_photos_and_videos(media):
 def test_choose_folders(media):
     (config.MEDIA / "Downloads").mkdir(exist_ok=True)
     (config.MEDIA / "Downloads" / "movie.mp4").write_bytes(b"m" * 50)
-    sync.update_settings({"folders": {"Downloads": "test@example.com", "Photos": "", "Videos": ""}})
+    settings.update_settings({"folders": {"Downloads": "test@example.com", "Photos": "", "Videos": ""}})
     assert names(sync.scan()) == ["movie.mp4"]
-    sync.update_settings({"folders": {"Downloads": "nobody@example.com"}})  # unknown account: skipped
+    settings.update_settings({"folders": {"Downloads": "nobody@example.com"}})  # unknown account: skipped
     assert names(sync.scan()) == []
 
 
 def test_second_account_gets_its_own_folder(media):
     sync.save_account(OTHER_AUTH)
     assert [a for a, _ in sync.accounts()] == ["test@example.com", "family@example.com"]
-    sync.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
+    settings.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
     by_account = {Path(p).name: acc for p, _, _, acc in sync.scan()}
     assert by_account == {"a.jpg": "test@example.com", "b.HEIC": "test@example.com", "c.mp4": "family@example.com"}
 
@@ -59,7 +60,7 @@ def test_moving_a_folder_to_another_account_uploads_again(media):
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), todo, "test@example.com"
     )
     assert sync.scan() == []
-    sync.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
+    settings.update_settings({"folders": {"Photos": "test@example.com", "Videos": "family@example.com"}})
     assert [(Path(p).name, a) for p, _, _, a in sync.scan()] == [("c.mp4", "family@example.com")]
 
 
@@ -115,24 +116,24 @@ def at_local_hour(hour, tz=0):
     [(1, 7, 3, True), (1, 7, 7, False), (1, 7, 0, False), (22, 6, 23, True), (22, 6, 5, True), (22, 6, 12, False)],
 )
 def test_schedule_window(start, end, hour, allowed):
-    st = sync._merge(sync.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": start, "end": end}})
+    st = settings._merge(settings.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": start, "end": end}})
     st["tz_offset_min"] = 330
     assert sync.upload_allowed(st, at_local_hour(hour, 330)) is allowed
 
 
 def test_schedule_off_always_allows():
-    st = sync.get_settings()
+    st = settings.get_settings()
     assert sync.upload_allowed(st, at_local_hour(13))
 
 
 def test_next_window_opens_at_start_hour():
-    st = sync._merge(sync.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": 1, "end": 7}})
+    st = settings._merge(settings.DEFAULT_SETTINGS, {"schedule": {"enabled": True, "start": 1, "end": 7}})
     t = sync.next_window(st, at_local_hour(12))
     assert sync.local_hour(st, t) == 1 and t > at_local_hour(12)
 
 
 def test_upload_stops_outside_window(media, monkeypatch):
-    sync.update_settings({"schedule": {"enabled": True, "start": 1, "end": 2}})
+    settings.update_settings({"schedule": {"enabled": True, "start": 1, "end": 2}})
     monkeypatch.setattr(sync, "upload_allowed", lambda st=None, now=None: False)
     sync.upload_all(FakeClient({}), sync.scan(), "test@example.com")
     assert store.q("SELECT COUNT(*) FROM files")[0][0] == 0
@@ -156,14 +157,14 @@ def test_speed_limit_sleeps(monkeypatch):
 
 def test_settings_validation_and_secrets(media):
     with pytest.raises(ValueError):
-        sync.update_settings({"notify": {"ntfy_url": "ntfy.sh/topic"}})
-    sync.update_settings({"notify": {"ntfy_url": "https://ntfy.sh/t", "ntfy_token": "secret"}, "albums": "bogus"})
-    sync.update_settings({"notify": {"ntfy_token": ""}, "speed_limit_mbps": "12.5"})  # empty keeps the secret
-    st = sync.get_settings()
+        settings.update_settings({"notify": {"ntfy_url": "ntfy.sh/topic"}})
+    settings.update_settings({"notify": {"ntfy_url": "https://ntfy.sh/t", "ntfy_token": "secret"}, "albums": "bogus"})
+    settings.update_settings({"notify": {"ntfy_token": ""}, "speed_limit_mbps": "12.5"})  # empty keeps the secret
+    st = settings.get_settings()
     assert st["notify"]["ntfy_token"] == "secret" and st["albums"] == "off" and st["speed_limit_mbps"] == 12.5
-    pub = sync.public_settings()
+    pub = settings.public_settings()
     assert pub["notify"]["ntfy_token"] == "" and pub["notify"]["ntfy_token_set"] is True
-    assert sync.DEFAULT_SETTINGS["notify"]["ntfy_token"] == ""  # defaults untouched
+    assert settings.DEFAULT_SETTINGS["notify"]["ntfy_token"] == ""  # defaults untouched
 
 
 def test_settings_api(server, media):
@@ -208,7 +209,7 @@ class FakeApi:
 def test_albums_are_created_once_then_reused(media):
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"})
     client.api = FakeApi()
-    sync.update_settings({"albums": "top"})
+    settings.update_settings({"albums": "top"})
     sync.upload_all(client, sync.scan())
     assert ("create", "trip", ["media-key"]) in client.api.calls
     sync.flush_albums(client, "test@example.com", {"trip": ["k2"]})
@@ -343,14 +344,14 @@ def test_telegram_alert(monkeypatch):
 def test_alert_events(media, monkeypatch):
     sent = []
     monkeypatch.setattr(sync.notify, "send", lambda cfg, title, message, tags="", on_done=None: sent.append(title))
-    sync.update_settings({"notify": {"ntfy_url": "https://ntfy.sh/x", "round_min": 2, "on_gave_up": True}})
+    settings.update_settings({"notify": {"ntfy_url": "https://ntfy.sh/x", "round_min": 2, "on_gave_up": True}})
     for _ in range(config.MAX_ATTEMPTS):
         todo = [t for t in sync.scan() if Path(t[0]).name == "c.mp4"]
         sync.upload_all(FakeClient({"c.mp4": KeyError("bad")}), todo)
     assert sent.count("GP Sync: gave up on a file") == 1
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), sync.scan())
     assert sent[-1] == "GP Sync: backup done"
-    sync.update_settings({"notify": {"on_round": False}})
+    settings.update_settings({"notify": {"on_round": False}})
     sent.clear()
     store.q("DELETE FROM files")
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), sync.scan())
@@ -375,7 +376,7 @@ def test_weekly_summary_schedule(media, monkeypatch, clean_stats):
     sent = []
     monkeypatch.setattr(sync.notify, "send", lambda cfg, title, message, tags="", on_done=None: sent.append(message))
     store.q("DELETE FROM meta WHERE k='weekly_sent'")
-    sync.update_settings({"tz_offset_min": 330, "notify": {"ntfy_url": "https://ntfy.sh/x"}})
+    settings.update_settings({"tz_offset_min": 330, "notify": {"ntfy_url": "https://ntfy.sh/x"}})
     monday_0830 = time_at("2026-11-02 08:30") - 330 * 60  # 08:30 in India
     monkeypatch.setattr(sync.time, "time", lambda: monday_0830)
     sync.add_stats(monday_0830 - 2 * 86400, photos=5, photo_bytes=2048)  # Saturday
@@ -636,11 +637,11 @@ def test_priority_folders_upload_first(media):
     (media / "Photos" / "zz-phone" / "z.jpg").write_bytes(b"z" * 10)
     names = lambda todo: [config.rel(p) for p, *_ in todo]  # noqa: E731
     assert names(sync.scan())[0] != "Photos/zz-phone/z.jpg"  # usual order: by folder name
-    st = sync.update_settings({"priority": ["Photos/zz-phone", "../etc", "Photos/zz-phone", "Videos"]})
+    st = settings.update_settings({"priority": ["Photos/zz-phone", "../etc", "Photos/zz-phone", "Videos"]})
     assert st["priority"] == ["Photos/zz-phone", "Videos"]  # unsafe and repeated ones dropped
     order = names(sync.scan(st))
     assert order[:2] == ["Photos/zz-phone/z.jpg", "Videos/c.mp4"]
-    sync.update_settings({"priority": []})
+    settings.update_settings({"priority": []})
 
 
 def test_priority_change_reorders_a_running_round(media):
@@ -648,17 +649,17 @@ def test_priority_change_reorders_a_running_round(media):
     seen = []
     queue = sync.UploadQueue(todo)
     seen.append(config.rel(next(queue)[0]))
-    sync.update_settings({"priority": ["Videos"]})  # changed while uploading
+    settings.update_settings({"priority": ["Videos"]})  # changed while uploading
     seen += [config.rel(item[0]) for item in queue]
     assert seen[1] == "Videos/c.mp4" and len(seen) == len(todo)
-    sync.update_settings({"priority": []})
+    settings.update_settings({"priority": []})
 
 
 def test_parallel_uploads(media):
     """Several files go up at once; every one is recorded and counted, and an outage stops new ones."""
     import threading
 
-    sync.update_settings({"upload_workers": 3})
+    settings.update_settings({"upload_workers": 3})
     at_once, peak, lock = [0], [0], threading.Lock()
     gate = threading.Barrier(3, timeout=5)
 
@@ -679,25 +680,25 @@ def test_parallel_uploads(media):
     statuses = dict(store.q("SELECT path, status FROM files"))
     assert sorted(statuses.values()) == ["exists", "uploaded", "uploaded"]
     assert store.state["done"] == 3 and store.state["uploading"] == {} and store.state["current"] is None
-    assert sync.update_settings({"upload_workers": 99})["upload_workers"] == sync.UPLOAD_MAX_WORKERS
+    assert settings.update_settings({"upload_workers": 99})["upload_workers"] == settings.UPLOAD_MAX_WORKERS
 
 
 def test_time_zone_setting(monkeypatch):
     monkeypatch.delenv("TZ", raising=False)
     store.q("DELETE FROM meta WHERE k='settings'")
-    assert sync.timezone_name() == ""  # nothing known yet: the saved offset is used as it is
-    sync.update_settings({"system_timezone": "Asia/Kolkata"})  # the dashboard device's zone
-    st = sync.get_settings()
-    assert sync.timezone_name(st) == "Asia/Kolkata" and st["tz_offset_min"] == 330
-    sync.update_settings({"timezone": "America/New_York"})  # chosen in Settings: wins
+    assert settings.timezone_name() == ""  # nothing known yet: the saved offset is used as it is
+    settings.update_settings({"system_timezone": "Asia/Kolkata"})  # the dashboard device's zone
+    st = settings.get_settings()
+    assert settings.timezone_name(st) == "Asia/Kolkata" and st["tz_offset_min"] == 330
+    settings.update_settings({"timezone": "America/New_York"})  # chosen in Settings: wins
     jan, jul = 1_767_225_600, 1_783_036_800  # 2026-01-01 and 2026-07-01
-    assert sync.zone_offset_min("America/New_York", jan) == -300
-    assert sync.zone_offset_min("America/New_York", jul) == -240  # daylight saving
+    assert settings.zone_offset_min("America/New_York", jan) == -300
+    assert settings.zone_offset_min("America/New_York", jul) == -240  # daylight saving
     assert sync.status_json()["tz"]["name"] == "America/New_York"
     with pytest.raises(ValueError, match="Unknown time zone"):
-        sync.update_settings({"timezone": "Mars/Olympus"})
-    sync.update_settings({"timezone": ""})  # back to the system default
-    assert sync.timezone_name() == "Asia/Kolkata"
+        settings.update_settings({"timezone": "Mars/Olympus"})
+    settings.update_settings({"timezone": ""})  # back to the system default
+    assert settings.timezone_name() == "Asia/Kolkata"
     monkeypatch.setenv("TZ", "Europe/Berlin")  # TZ given to the app: that is the system default
-    assert sync.system_timezone() == "Europe/Berlin"
+    assert settings.system_timezone() == "Europe/Berlin"
     store.q("DELETE FROM meta WHERE k='settings'")

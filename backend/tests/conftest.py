@@ -22,6 +22,7 @@ import pytest  # noqa: E402
 from helpers import FAKE_AUTH  # noqa: E402
 
 import config  # noqa: E402
+import settings  # noqa: E402
 import store  # noqa: E402
 import sync  # noqa: E402
 
@@ -31,7 +32,7 @@ def media():
     store.q("DELETE FROM files")
     store.q("DELETE FROM meta WHERE k='settings'")
     # One upload at a time, so tests can rely on the order (test_parallel_uploads covers several).
-    sync.update_settings({"upload_workers": 1})
+    settings.update_settings({"upload_workers": 1})
     config.PAUSE_FILE.unlink(missing_ok=True)
     for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()

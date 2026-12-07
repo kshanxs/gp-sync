@@ -7,6 +7,7 @@ from helpers import FakeClient, post
 from test_accounts import SECOND
 
 import config
+import settings
 import store
 import sync
 
@@ -53,7 +54,7 @@ def test_pause_one_account_then_all(two):
 
 
 def test_paused_account_waits_while_the_other_uploads(two, monkeypatch):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     sync.set_uploads_paused("two@example.com", True)
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"})
     monkeypatch.setattr(sync, "_reclaim_client", lambda account: client)

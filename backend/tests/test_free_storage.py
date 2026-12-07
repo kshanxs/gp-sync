@@ -10,6 +10,7 @@ from gpmc.db import Storage
 from gpmc.models import MediaItem
 
 import config
+import settings
 import store
 import sync
 
@@ -556,20 +557,20 @@ def test_a_download_matching_no_checksum_google_lists_is_still_refused(library, 
 
 def test_several_items_move_at_once(library, monkeypatch):
     monkeypatch.setattr("requests.get", lambda url, **kw: FakeResponse(b"small" if "SMALL" in url else DATA))
-    sync.update_settings({"reclaim": {"workers": 2}})
+    settings.update_settings({"reclaim": {"workers": 2}})
     try:
         sync.reclaim_queue(ACC, ["BIG", "SMALL"])
         step(FakeClient(library, {b64(DATA), b64(b"small")}))
         assert sorted(s for (s,) in store.q("SELECT state FROM reclaim")) == ["downloaded", "downloaded"]
     finally:
-        sync.update_settings({"reclaim": {"workers": 4}})
+        settings.update_settings({"reclaim": {"workers": 4}})
 
 
 def test_workers_setting_is_kept_in_range():
-    assert sync.update_settings({"reclaim": {"workers": 99}})["reclaim"]["workers"] == sync.RECLAIM_MAX_WORKERS
-    assert sync.update_settings({"reclaim": {"workers": 0}})["reclaim"]["workers"] == 0  # dynamic
-    assert sync.update_settings({"reclaim": {"workers": -3}})["reclaim"]["workers"] == 0
-    assert sync.update_settings({"reclaim": {"workers": 4}})["reclaim"]["workers"] == 4
+    assert settings.update_settings({"reclaim": {"workers": 99}})["reclaim"]["workers"] == settings.RECLAIM_MAX_WORKERS
+    assert settings.update_settings({"reclaim": {"workers": 0}})["reclaim"]["workers"] == 0  # dynamic
+    assert settings.update_settings({"reclaim": {"workers": -3}})["reclaim"]["workers"] == 0
+    assert settings.update_settings({"reclaim": {"workers": 4}})["reclaim"]["workers"] == 4
 
 
 def test_paused_account_starts_nothing(library):
@@ -719,7 +720,7 @@ def test_freed_report_times_each_step(library):
 
 def test_more_than_eight_at_once_saved_earlier_is_kept_within_eight():
     store.meta_set("settings", '{"reclaim": {"workers": 16}, "upload_workers": 9}')
-    st = sync.get_settings()
+    st = settings.get_settings()
     assert st["reclaim"]["workers"] == 8 and st["upload_workers"] == 8
     store.q("DELETE FROM meta WHERE k='settings'")
 
@@ -818,7 +819,7 @@ def test_auto_free_queues_new_phone_backups_only(library, monkeypatch):
     monkeypatch.setattr(sync, "_auto_free_at", {})
     now = 1_800_000_000
     assert not sync.auto_free_step(ACC, lambda a: client, now=now)  # off by default
-    sync.update_settings({"reclaim": {"auto": True}})
+    settings.update_settings({"reclaim": {"auto": True}})
     try:
         store.q("INSERT INTO reclaim (account, media_key, state) VALUES (?, 'SMALL', 'failed')", (ACC,))
         assert sync.auto_free_step(ACC, lambda a: client, now=now)
@@ -834,7 +835,7 @@ def test_auto_free_queues_new_phone_backups_only(library, monkeypatch):
         assert not sync.auto_free_step(ACC, lambda a: client, now=now + 60 * 60)  # paused: nothing
     finally:
         store.meta_set(f"reclaim_paused:{ACC}", "0")
-        sync.update_settings({"reclaim": {"auto": False}})
+        settings.update_settings({"reclaim": {"auto": False}})
 
 
 def test_a_download_cut_off_by_the_network_is_tried_again():

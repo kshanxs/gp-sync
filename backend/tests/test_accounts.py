@@ -6,6 +6,7 @@ import pytest
 from helpers import FakeClient
 
 import config
+import settings
 import store
 import sync
 
@@ -25,7 +26,7 @@ def two(media):
 
 
 def test_folder_to_several_accounts(two):
-    sync.update_settings({"folders": {"Photos": two, "Videos": ["test@example.com"]}})
+    settings.update_settings({"folders": {"Photos": two, "Videos": ["test@example.com"]}})
     assert sync.folder_targets()["Photos"] == two
     assert sync.folder_map()["Photos"] == "test@example.com"  # the first is the main account
     todo = sync.scan()
@@ -37,7 +38,7 @@ def test_folder_to_several_accounts(two):
 
 
 def test_copies_are_recorded_per_account(two):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     todo = sync.scan()
     ok = FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped"})
     sync.upload_all(ok, [t for t in todo if t[3] == "test@example.com"], "test@example.com")
@@ -54,7 +55,7 @@ def test_copies_are_recorded_per_account(two):
 
 
 def test_failed_copy_is_retried_alone(two):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 4])
     sync.upload_all(FakeClient({"a.jpg": KeyError("bad"), "b.HEIC": "uploading"}), [t for t in todo if len(t) == 5])
@@ -63,7 +64,7 @@ def test_failed_copy_is_retried_alone(two):
 
 
 def test_old_single_account_settings_still_work(two):
-    store.meta_set("settings", json.dumps({**sync.get_settings(), "folders": {"Photos": "two@example.com"}}))
+    store.meta_set("settings", json.dumps({**settings.get_settings(), "folders": {"Photos": "two@example.com"}}))
     assert sync.folder_targets()["Photos"] == ["two@example.com"]
 
 
@@ -76,8 +77,8 @@ def test_at_most_five_accounts(media):
     with pytest.raises(ValueError, match="Up to 5"):
         sync.save_account(auth_for(9))
     assert sync.save_account(auth_for(0))  # replacing a login is always fine
-    sync.update_settings({"folders": {"Photos": [f"a{n}@example.com" for n in range(5)] + ["extra@example.com"]}})
-    assert len(sync.get_settings()["folders"]["Photos"]) == 5
+    settings.update_settings({"folders": {"Photos": [f"a{n}@example.com" for n in range(5)] + ["extra@example.com"]}})
+    assert len(settings.get_settings()["folders"]["Photos"]) == 5
 
 
 def test_accounts_upload_side_by_side(two, monkeypatch):
@@ -85,7 +86,7 @@ def test_accounts_upload_side_by_side(two, monkeypatch):
     accounts at once without one hiding the other, and the copies count down as they finish."""
     import threading
 
-    sync.update_settings({"folders": {"Photos": two}, "upload_workers": 1})
+    settings.update_settings({"folders": {"Photos": two}, "upload_workers": 1})
     together = threading.Barrier(2, timeout=5)
     seen = {}
 
@@ -115,7 +116,7 @@ def test_accounts_upload_side_by_side(two, monkeypatch):
 
 
 def test_one_account_trouble_does_not_stop_another(two, monkeypatch):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     ok = FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"})
 
     def client(account):
@@ -146,7 +147,7 @@ def test_shared_speed_limit_follows_the_accounts(monkeypatch):
 
 def test_failed_copy_stays_pending(two, monkeypatch):
     """A copy that fails is still owed. The count must not drop to zero until it actually lands."""
-    sync.update_settings({"folders": {"Photos": two}, "upload_workers": 1})
+    settings.update_settings({"folders": {"Photos": two}, "upload_workers": 1})
     monkeypatch.setattr(
         sync, "_reclaim_client", lambda account: FakeClient({"a.jpg": "uploading", "b.HEIC": KeyError("bad")})
     )
@@ -156,7 +157,7 @@ def test_failed_copy_stays_pending(two, monkeypatch):
 
 
 def test_folder_report_skips_snap_holds_for_extra_accounts(two):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     sync.scan()
     name = store.state["index"][0][0]
     store.state["skip_copy"].add((name, "two@example.com"))
@@ -168,7 +169,7 @@ def test_folder_report_skips_snap_holds_for_extra_accounts(two):
 
 
 def test_folder_report_shows_each_account(two):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": KeyError("bad")}), [t for t in todo if len(t) == 4])
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 5])
@@ -186,7 +187,7 @@ def test_folder_report_shows_each_account(two):
 
 def test_each_account_splits_uploaded_and_already_in_google(two):
     """Per account: sent by GP Sync, found already in Google, still to send, failed."""
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "skipped", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 4])
     sync.upload_all(FakeClient({"a.jpg": "skipped"}), [t for t in todo if len(t) == 5 and t[0].endswith("a.jpg")])
@@ -203,7 +204,7 @@ def test_each_account_splits_uploaded_and_already_in_google(two):
 
 
 def test_a_copy_that_gave_up_counts_as_failed_not_waiting(two):
-    sync.update_settings({"folders": {"Photos": two}})
+    settings.update_settings({"folders": {"Photos": two}})
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 4])
     sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": KeyError("bad")}), [t for t in todo if len(t) == 5])
@@ -214,7 +215,7 @@ def test_a_copy_that_gave_up_counts_as_failed_not_waiting(two):
 
 
 def test_folder_files_for_one_account(two):
-    sync.update_settings({"folders": {"Photos": two, "Videos": ["test@example.com"]}})
+    settings.update_settings({"folders": {"Photos": two, "Videos": ["test@example.com"]}})
     todo = sync.scan()
     sync.upload_all(FakeClient({"a.jpg": "skipped", "b.HEIC": "uploading"}), [t for t in todo if len(t) == 4])
     sync.scan()

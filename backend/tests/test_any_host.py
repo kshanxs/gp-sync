@@ -11,6 +11,7 @@ import urllib.request
 from helpers import FAKE_AUTH
 
 import config
+import settings
 import sync
 
 
@@ -134,7 +135,7 @@ def test_other_websites_cannot_change_anything(server, media):
         assert _post_from(server, "/api/auth", evil, {**form, **headers}) == 403
         assert _post_from(server, "/api/settings", '{"folders": {"Photos": ["x"]}}', headers) == 403
     assert [a for a, _ in sync.accounts()] == ["test@example.com"]
-    assert sync.get_settings()["folders"] in (None, {})
+    assert settings.get_settings()["folders"] in (None, {})
 
 
 def test_own_dashboard_and_scripts_still_work(server, media):

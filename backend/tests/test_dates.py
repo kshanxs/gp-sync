@@ -19,6 +19,7 @@ from helpers import post
 
 import config
 import media
+import settings
 import store
 import sync
 
@@ -230,16 +231,16 @@ def test_album_waits_for_the_choice_then_adds_once(dates):
     client = GpmcLike()
     upload(client, config.MEDIA / "Photos/e.jpg", config.MEDIA / "Photos/f.jpg")
     assert not sync.undated_album_step(lambda a: client)  # not asked yet
-    sync.update_settings({"undated": {"asked": True}})
+    settings.update_settings({"undated": {"asked": True}})
     assert sync.undated_album_step(lambda a: client)
     assert list(client.api.albums.values()) == [("Date unknown", ["KEY1"])]  # only the undated one
     assert not sync.undated_album_step(lambda a: client)  # already there
-    sync.update_settings({"undated": {"name": "  No   date  "}})
-    assert sync.get_settings()["undated"]["name"] == "No date"
+    settings.update_settings({"undated": {"name": "  No   date  "}})
+    assert settings.get_settings()["undated"]["name"] == "No date"
     assert sync.undated_album_step(lambda a: client)  # a new name: a new album
     assert ("No date", ["KEY1"]) in client.api.albums.values()
-    sync.update_settings({"undated": {"album": False, "name": ""}})
-    assert sync.get_settings()["undated"] == {"album": False, "name": "Date unknown", "asked": True}
+    settings.update_settings({"undated": {"album": False, "name": ""}})
+    assert settings.get_settings()["undated"] == {"album": False, "name": "Date unknown", "asked": True}
 
 
 def test_album_adds_new_files_after_older_ones_got_a_date(dates):
@@ -249,7 +250,7 @@ def test_album_adds_new_files_after_older_ones_got_a_date(dates):
     sync.scan()
     client = GpmcLike()
     upload(client, config.MEDIA / "Photos/new.jpg")
-    sync.update_settings({"undated": {"asked": True}})
+    settings.update_settings({"undated": {"asked": True}})
     store.sq("INSERT INTO undated_album VALUES (?,?,?)", (str(config.MEDIA / "Photos/old.jpg"), ACC, "Date unknown"))
     assert sync.undated_album_step(lambda a: client)
     assert list(client.api.albums.values()) == [("Date unknown", ["KEY1"])]
