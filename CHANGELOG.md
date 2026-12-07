@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **Backend split into modules.** `backend/sync.py` (10,086 lines) is now 25 modules, one per
-  area, and keeps the web server and `main()`. Nothing changes for users; both Dockerfiles copy
+- **Backend split into modules.** `backend/sync.py` (10,086 lines) is split into 22 new modules,
+  one per area, and keeps the web server, status answers and `main()`. Nothing changes for users; both Dockerfiles copy
   every module.
 
 ## 1.9.5

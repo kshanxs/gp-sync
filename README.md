@@ -521,14 +521,14 @@ Each day has `photos`, `videos`, `photo_bytes`, `video_bytes`, `existing`, `fail
 
 ```text
 backend/        Python: sync engine and REST API
-  sync.py         the web server (Handler), status answers and main(): starts every worker
+  sync.py         the web server (Handler), Folders page reports, health and status, main()
   config.py       settings from the environment, paths, constants
   store.py        state.db (SQLite), stats.db (Turso), the log and shared runtime state
   settings.py     the user's settings and time zone
   google_accounts.py, google_library.py  logins, the gpmc client and each library's local copy
   stats.py, metrics.py, schedule.py      activity history, per-minute metrics, upload hours
   uploader.py     scanning the folders and the upload rounds
-  folder_view.py, media_files.py         the Folders page, thumbnails, previews and the file list
+  media_files.py  hashes, thumbnails, previews and the file list
   precheck.py     check first, then sync (an account added to a folder)
   reclaim.py, downloads.py, account_jobs.py  free storage, copies, mirror, checker and their worker
   date_fixes.py, live_photos.py, snap_memories.py, deleted_in_google.py, phone_uploads.py
