@@ -9,6 +9,7 @@ import pytest
 from gpmc.db import Storage
 from gpmc.models import MediaItem
 
+import account_jobs
 import albums
 import config
 import downloads
@@ -133,9 +134,9 @@ def library(tmp_path, monkeypatch, media):
 
 def step(client):
     """One step, as if the waits between asking Google had passed."""
-    sync._reclaim_checked.clear()
+    account_jobs._reclaim_checked.clear()
     checked = reclaim.check_step(ACC, lambda a: client, force=True)
-    return sync.reclaim_step(lambda a: client) or checked
+    return account_jobs.reclaim_step(lambda a: client) or checked
 
 
 def test_report_lists_what_counts_biggest_first(library):
@@ -262,7 +263,7 @@ def test_retries_when_google_keeps_it(library, monkeypatch):
     step(client)
     assert client.uploads == []
     assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "in_google"
-    sync.reclaim_step(lambda a: client)  # not again within 2 minutes
+    account_jobs.reclaim_step(lambda a: client)  # not again within 2 minutes
     assert [c for c in client.api.calls if c[0] == "delete"] == [("delete", [b64(DATA)])]
 
 
@@ -315,10 +316,10 @@ def test_items_google_keeps_are_not_retried_every_second(library, monkeypatch):
     client.api = CountingApi(client.api.google)
     reclaim.reclaim_queue(ACC, ["BIG", "SMALL"])
     step(client)  # downloads BIG
-    sync.reclaim_step(lambda a: client)  # tries to replace BIG once; Google keeps it
+    account_jobs.reclaim_step(lambda a: client)  # tries to replace BIG once; Google keeps it
     CountingApi.asked = 0
     for _ in range(5):
-        sync.reclaim_step(lambda a: client)  # SMALL's download fails; BIG waits 2 minutes
+        account_jobs.reclaim_step(lambda a: client)  # SMALL's download fails; BIG waits 2 minutes
     assert CountingApi.asked == 0
 
 
@@ -637,9 +638,9 @@ def test_braces_set_by_older_versions_are_cleared_once(library):
     reclaim.reclaim_queue(ACC, ["BIG"])
     store.q("UPDATE reclaim SET state='done', caption='{}' WHERE media_key='BIG'")
     client = FakeClient(library, set())
-    assert sync.caption_repair_step(ACC, lambda a: client)
+    assert account_jobs.caption_repair_step(ACC, lambda a: client)
     assert ("caption", b64(DATA), "") in client.api.calls
-    assert not sync.caption_repair_step(ACC, lambda a: client)  # only once
+    assert not account_jobs.caption_repair_step(ACC, lambda a: client)  # only once
 
 
 def test_freed_report_counts_time_and_days(library):
@@ -647,7 +648,7 @@ def test_freed_report_counts_time_and_days(library):
     reclaim.reclaim_queue(ACC, ["BIG"])
     for _ in range(3):
         step(client)
-    r = sync.freed_report(ACC)
+    r = account_jobs.freed_report(ACC)
     assert r["count"] == 1 and r["bytes"] == len(DATA)
     assert r["kinds"]["photo"] == {"count": 1, "bytes": len(DATA)}
     assert r["timed"] == 1 and r["seconds"] >= 0
@@ -705,9 +706,9 @@ def test_report_shows_what_is_left_and_the_speed(library):
 
 def test_time_taken_counts_items_moving_at_once_only_once():
     # Two items side by side for 60 s, then a gap, then one for 30 s: 90 s of running, not 150.
-    assert sync._active_seconds([(0, 60), (0, 60), (100, 130)]) == 90
-    assert sync._active_seconds([(0, 60), (30, 90)]) == 90
-    assert sync._active_seconds([]) == 0
+    assert account_jobs._active_seconds([(0, 60), (0, 60), (100, 130)]) == 90
+    assert account_jobs._active_seconds([(0, 60), (30, 90)]) == 90
+    assert account_jobs._active_seconds([]) == 0
 
 
 def test_freed_report_times_each_step(library):
@@ -719,7 +720,7 @@ def test_freed_report_times_each_step(library):
         "SELECT downloaded_at, uploaded_at, started, finished FROM reclaim WHERE media_key='BIG'"
     )[0]
     assert started <= got <= sent <= finished
-    t = sync.freed_report(ACC)
+    t = account_jobs.freed_report(ACC)
     assert t["active"] == pytest.approx(finished - started)
     assert t["timing"]["phased"] == 1 and t["timing"]["phases"]["download"] is not None
     assert t["timing"]["slowest"][0]["name"] == "BIG.jpg"
@@ -747,7 +748,7 @@ def test_new_items_start_while_the_checker_waits_for_google(library):
 
     client.update_cache = slow_read
     reclaim.reclaim_queue(ACC, ["SMALL"])
-    sync.reclaim_step(lambda a: client)  # SMALL starts (its fake download fails) without a library read
+    account_jobs.reclaim_step(lambda a: client)  # SMALL starts (its fake download fails) without a library read
     assert store.q("SELECT state FROM reclaim WHERE media_key='SMALL'")[0][0] == "failed"
 
 
@@ -903,12 +904,12 @@ def test_an_earlier_free_upload_is_not_taken_for_the_original(library, monkeypat
     with Storage(library) as st:
         st.update([item("UP", data=edited, quota=0)])  # the earlier free upload
     reclaim.reclaim_queue(ACC, ["BIG"])
-    sync._reclaim_checked.clear()
+    account_jobs._reclaim_checked.clear()
     store.q("UPDATE reclaim SET state='in_google', local=?, local_hash=? WHERE media_key='BIG'",
            (str(folder / "BIG.jpg"), b64(edited)))  # fmt: skip
     client = FakeClient(library, {b64(edited)})  # the original (b64(DATA)) is gone from Google
     client.api = KeyedApi(client.api.google, {b64(edited): "UP"})
-    sync.reclaim_step(lambda a: client)
+    account_jobs.reclaim_step(lambda a: client)
     state, new_key = store.q("SELECT state, new_key FROM reclaim WHERE media_key='BIG'")[0]
     assert (state, new_key) == ("checking", "UP")
     assert client.uploads == [] and not [c for c in client.api.calls if c[0] in ("trash", "delete")]
@@ -927,8 +928,8 @@ def test_the_original_and_an_earlier_upload_both_there(library, monkeypatch):
            (str(folder / "BIG.jpg"), b64(edited)))  # fmt: skip
     client = FakeClient(library, {b64(DATA), b64(edited)})
     client.api = KeyedApi(client.api.google, {b64(DATA): "BIG", b64(edited): "UP"})
-    sync._reclaim_checked.clear()
-    sync.reclaim_step(lambda a: client)
+    account_jobs._reclaim_checked.clear()
+    account_jobs.reclaim_step(lambda a: client)
     state, new_key = store.q("SELECT state, new_key FROM reclaim WHERE media_key='BIG'")[0]
     assert (state, new_key) == ("checking", "UP") and client.uploads == []
     # Deleted from the Trash twice: Google can miss the first while the item is still on its way there.

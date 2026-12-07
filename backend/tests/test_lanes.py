@@ -3,6 +3,7 @@
 import threading
 import time
 
+import account_jobs
 import albums
 import downloads
 import google_library
@@ -32,8 +33,8 @@ def test_a_busy_account_does_not_hold_up_another():
 
 def test_refresh_requests_are_taken_once_per_account():
     albums._refresh_requests.extend(["a@x.com", "b@x.com", "a@x.com"])
-    assert sync._take_refresh("a@x.com")
-    assert not sync._take_refresh("a@x.com")
+    assert account_jobs._take_refresh("a@x.com")
+    assert not account_jobs._take_refresh("a@x.com")
     assert list(albums._refresh_requests) == ["b@x.com"]
     albums._refresh_requests.clear()
 
@@ -45,7 +46,7 @@ def test_steps_only_touch_their_own_account(media):
         "VALUES ('other@x.com', 'K', 'D', 'n.jpg', 1, 1, 'queued', 0)"
     )
     called = []
-    assert not sync.reclaim_step(lambda a: called.append(a), account="test@example.com")
+    assert not account_jobs.reclaim_step(lambda a: called.append(a), account="test@example.com")
     assert called == []  # the other account's item is left to its own lane
     store.q("DELETE FROM reclaim")
 
