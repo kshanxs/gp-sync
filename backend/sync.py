@@ -39,6 +39,7 @@ import pace
 import provenance
 import snapchat
 from albums import _VISIBLE, _b64_hash, _refresh_requests, add_to_album, album_add, album_name, flush_albums
+from alerts import alert
 from config import (
     DATA,
     DB_FILE,
@@ -1016,19 +1017,6 @@ def _is_missing(e):
     import requests
 
     return isinstance(e, requests.HTTPError) and e.response is not None and e.response.status_code == 404
-
-
-def alert(title, message, tags="", event=None):
-    cfg = get_settings()["notify"]
-    if event and not cfg.get(event, True):
-        return
-    notify.send(cfg, title, message, tags, on_done=lambda r: _alert_result(title, r))
-
-
-def _alert_result(title, result):
-    bad = {k: v for k, v in result.items() if v != "ok"}
-    if bad:
-        log(f"Alert '{title}' failed: {bad}", "error")
 
 
 _round_lock = threading.Lock()  # the round's counters, shared by every account's uploads
