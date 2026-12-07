@@ -11,6 +11,7 @@ from gpmc.models import MediaItem
 
 import albums
 import config
+import downloads
 import google_library
 import settings
 import stats
@@ -108,8 +109,8 @@ class FakeClient:
 @pytest.fixture
 def library(tmp_path, monkeypatch, media):
     monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
-    monkeypatch.setattr(sync, "RECLAIM_DIR", tmp_path / "reclaim")
-    sync.reclaim_state.clear()
+    monkeypatch.setattr(downloads, "RECLAIM_DIR", tmp_path / "reclaim")
+    downloads.reclaim_state.clear()
     store.q("DELETE FROM reclaim")
     db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
@@ -174,7 +175,7 @@ def test_whole_round_trip(library):
 
     step(client)
     assert store.q("SELECT state, local FROM reclaim WHERE media_key='BIG'")[0] == ("done", "")
-    assert not (sync.RECLAIM_DIR / ACC / "BIG").exists()
+    assert not (downloads.RECLAIM_DIR / ACC / "BIG").exists()
     assert sync.storage_report(ACC)["freed"] == {"count": 1, "bytes": len(DATA)}
 
 
@@ -190,7 +191,7 @@ def test_nothing_is_deleted_where_our_own_uploads_count(library):
     assert client.api.calls == [] and client.uploads == []
     # Nothing is even downloaded: it couldn't be replaced, so downloads would only pile up.
     assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
-    assert "own uploads count" in sync.reclaim_state[ACC]["error"]
+    assert "own uploads count" in downloads.reclaim_state[ACC]["error"]
 
 
 def test_the_hold_note_clears_once_our_uploads_no_longer_count(library):
@@ -267,7 +268,7 @@ def test_refuses_a_download_that_is_not_the_original(library):
     step(FakeClient(library, set()))
     state, error, local = store.q("SELECT state, error, local FROM reclaim WHERE media_key='SMALL'")[0]
     assert state == "failed" and "changed copy" in error and not local
-    assert not list((sync.RECLAIM_DIR / ACC / "SMALL").glob("*.jpg"))
+    assert not list((downloads.RECLAIM_DIR / ACC / "SMALL").glob("*.jpg"))
 
 
 def test_stops_when_google_counts_the_new_upload(library):
@@ -277,14 +278,14 @@ def test_stops_when_google_counts_the_new_upload(library):
         step(client)
     assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "counts"
     assert sync.reclaim_blocked(ACC) and sync.storage_report(ACC)["blocked"]
-    assert (sync.RECLAIM_DIR / ACC / "BIG").exists()  # the downloaded copy is kept
+    assert (downloads.RECLAIM_DIR / ACC / "BIG").exists()  # the downloaded copy is kept
 
 
 def test_cancel_removes_the_downloaded_copy(library):
     sync.reclaim_queue(ACC, ["BIG"])
     step(FakeClient(library, {b64(DATA)}))
     assert sync.reclaim_cancel(ACC, ["BIG"]) == {"cancelled": 1}
-    assert not (sync.RECLAIM_DIR / ACC / "BIG").exists()
+    assert not (downloads.RECLAIM_DIR / ACC / "BIG").exists()
 
 
 def test_storage_api(library, server):
@@ -329,7 +330,7 @@ def test_download_waits_during_an_outage(library, monkeypatch):
     assert not step(FakeClient(library, set()))
     assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0][0] == "queued"
     assert "No connection" in sync.storage_report(ACC)["error"]
-    sync.reclaim_state.clear()
+    downloads.reclaim_state.clear()
 
 
 def test_one_login_per_account(monkeypatch):
@@ -388,8 +389,8 @@ def test_a_broken_download_leaves_no_part_file(library, monkeypatch):
     monkeypatch.setattr("requests.get", lambda url, **kw: Broken(DATA))
     sync.reclaim_queue(ACC, ["BIG"])
     step(FakeClient(library, set()))
-    assert not list((sync.RECLAIM_DIR / ACC / "BIG").glob("*.part"))
-    sync.reclaim_state.clear()
+    assert not list((downloads.RECLAIM_DIR / ACC / "BIG").glob("*.part"))
+    downloads.reclaim_state.clear()
 
 
 def test_free_only_videos_only_photos_or_both(library, server):
@@ -431,7 +432,7 @@ def test_activity_names_each_step(library):
 
 
 def test_keep_the_downloaded_copy(library, tmp_path, monkeypatch):
-    monkeypatch.setattr(sync, "DOWNLOADS_DIR", tmp_path / "downloads")
+    monkeypatch.setattr(downloads, "DOWNLOADS_DIR", tmp_path / "downloads")
     store.q("DELETE FROM downloads")
     client = FakeClient(library, {b64(DATA)})
     sync.reclaim_queue(ACC, ["BIG"], keep=True)
@@ -443,7 +444,7 @@ def test_keep_the_downloaded_copy(library, tmp_path, monkeypatch):
     item = r["items"][0]
     kept = sync.download_path(item["id"])
     assert kept.read_bytes() == DATA and kept.parent.parent.name == ACC
-    assert not (sync.RECLAIM_DIR / ACC / "BIG").exists()  # the working copy is gone
+    assert not (downloads.RECLAIM_DIR / ACC / "BIG").exists()  # the working copy is gone
     assert sync.downloads_delete(account=ACC) == {"deleted": 1}
     assert not kept.exists() and sync.downloads_report()["items"] == []
 
@@ -667,19 +668,19 @@ def test_pause_lets_the_download_under_way_finish(library, monkeypatch):
         assert store.q("SELECT state FROM reclaim WHERE media_key='BIG'")[0] == ("downloaded",)
         assert not step(client)  # paused: the next step (delete and upload) waits
         assert client.api.calls == []  # nothing touched in Google
-        assert sync.reclaim_state[ACC]["jobs"] == {}
+        assert downloads.reclaim_state[ACC]["jobs"] == {}
     finally:
         store.meta_set(f"reclaim_paused:{ACC}", "0")
 
 
 def test_diagnostics_list_items_being_moved(library):
-    sync.reclaim_state[ACC]["jobs"]["K"] = {"current": {"key": "K", "step": "downloading", "done": 1, "total": 2}}
+    downloads.reclaim_state[ACC]["jobs"]["K"] = {"current": {"key": "K", "step": "downloading", "done": 1, "total": 2}}
     try:
         d = sync.diagnostics(1)
         json.dumps(d)  # nothing in it that can't be written out
         assert d["workers"]["free_storage"][ACC]["working"][0]["key"] == "K"
     finally:
-        sync.reclaim_state.clear()
+        downloads.reclaim_state.clear()
 
 
 def test_report_says_how_many_gp_sync_uploads_went_to_the_account(library):
@@ -865,7 +866,7 @@ def test_one_trip_to_google_makes_both_thumbnail_sizes(library, monkeypatch):
         return buf.getvalue()
 
     monkeypatch.setattr(Api, "get_thumbnail", fake)
-    monkeypatch.setattr(config, "THUMBS", sync.RECLAIM_DIR.parent / "thumbs")
+    monkeypatch.setattr(config, "THUMBS", downloads.RECLAIM_DIR.parent / "thumbs")
     name = f"{ACC}\nBIG"
     small = sync.google_thumb(name)
     big = sync.google_thumb(name, sync.media.THUMB_BIG)
@@ -893,7 +894,7 @@ def test_an_earlier_free_upload_is_not_taken_for_the_original(library, monkeypat
     the original still in Google (which looped on "hasn't deleted it yet"), it's the upload, checked."""
     monkeypatch.setattr(sync.time, "sleep", lambda s: None)
     edited = b"google's edited copy"
-    folder = sync.RECLAIM_DIR / ACC / "BIG"
+    folder = downloads.RECLAIM_DIR / ACC / "BIG"
     folder.mkdir(parents=True)
     (folder / "BIG.jpg").write_bytes(edited)
     with Storage(library) as st:
@@ -915,7 +916,7 @@ def test_the_original_and_an_earlier_upload_both_there(library, monkeypatch):
     original is deleted (that upload doesn't make it look undeleted), and the upload stands in."""
     monkeypatch.setattr(sync.time, "sleep", lambda s: None)
     edited = b"google's edited copy"
-    folder = sync.RECLAIM_DIR / ACC / "BIG"
+    folder = downloads.RECLAIM_DIR / ACC / "BIG"
     folder.mkdir(parents=True)
     (folder / "BIG.jpg").write_bytes(edited)
     sync.reclaim_queue(ACC, ["BIG"])
