@@ -14,6 +14,7 @@ from helpers import FAKE_AUTH, FakeClient, post, time_at
 import albums
 import config
 import google_accounts
+import media_files
 import metrics
 import schedule
 import settings
@@ -229,12 +230,12 @@ def test_file_search(server, media):
     uploader.upload_all(
         FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad")}), uploader.scan()
     )
-    res = sync.list_files(query="trip")
+    res = media_files.list_files(query="trip")
     assert [i["name"] for i in res["items"]] == ["Photos/trip/a.jpg"]
     assert res["items"][0]["google_url"] == "https://photos.google.com/photo/media-key"
-    assert [i["name"] for i in sync.list_files(status="failed")["items"]] == ["Videos/c.mp4"]
-    assert sync.list_files(folder="Photos")["total"] == 2
-    assert [i["size"] for i in sync.list_files(sort="size")["items"]] == [300, 200, 100]
+    assert [i["name"] for i in media_files.list_files(status="failed")["items"]] == ["Videos/c.mp4"]
+    assert media_files.list_files(folder="Photos")["total"] == 2
+    assert [i["size"] for i in media_files.list_files(sort="size")["items"]] == [300, 200, 100]
     with urllib.request.urlopen(server + "/api/files?q=HEIC&limit=abc") as r:
         assert json.load(r)["items"][0]["status"] == "exists"
 
@@ -274,7 +275,7 @@ def test_video_thumbnail_is_a_frame_of_the_video(media):
                 out.mux(packet)
         for packet in stream.encode():
             out.mux(packet)
-    thumb = Image.open(sync.thumbnail("Videos/clip.mp4"))
+    thumb = Image.open(media_files.thumbnail("Videos/clip.mp4"))
     assert thumb.size == (160, 90)  # small videos aren't blown up
     r, g, b = thumb.convert("RGB").getpixel((80, 45))
     assert r > 200 and g < 60 and b < 60
@@ -292,7 +293,7 @@ def test_video_thumbnail_comes_from_google(media, monkeypatch):
     uploader.upload_all(
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}), uploader.scan()
     )
-    target = sync.thumbnail("Videos/c.mp4")
+    target = media_files.thumbnail("Videos/c.mp4")
     assert target and target.suffix == ".webp"
 
 
@@ -421,7 +422,7 @@ def test_duplicate_finder(media):
         FakeClient({"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading", "copy.jpg": "skipped"}),
         uploader.scan(),
     )
-    d = sync.duplicates()
+    d = media_files.duplicates()
     assert d["wasted"] == 100
     assert sorted(d["groups"][0]["files"]) == ["Photos/copy.jpg", "Photos/trip/a.jpg"]
 
@@ -434,12 +435,12 @@ def test_hasher_fingerprints_old_uploads(media):
         (path, st.st_size, st.st_mtime),
     )
     store.state["phase"] = "idle"
-    assert sync.hash_some() == 1
+    assert media_files.hash_some() == 1
     assert (
         store.q("SELECT sha1 FROM files WHERE path=?", (path,))[0][0]
         == __import__("hashlib").sha1(b"x" * 100).hexdigest()
     )
-    assert sync.hash_some() == 0
+    assert media_files.hash_some() == 0
 
 
 def test_installable_app(server):

@@ -10,6 +10,7 @@ from helpers import post
 
 import cache
 import config
+import media_files
 import metrics
 import store
 import sync
@@ -170,17 +171,17 @@ def test_thumbnails_are_made_ahead_of_time(media, monkeypatch):
         "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)",
         (path, st.st_size, st.st_mtime, "uploaded", 1),
     )
-    sync._thumbs_checked.clear()
+    media_files._thumbs_checked.clear()
     monkeypatch.setitem(store.state, "phase", "idle")
-    assert sync.thumb_some() == 1
+    assert media_files.thumb_some() == 1
     assert sync.media.thumb_path(config.THUMBS, path, st.st_mtime).exists()
-    assert sync.thumb_some() == 0  # nothing left
+    assert media_files.thumb_some() == 0  # nothing left
 
 
 def test_missing_thumbnail_is_remembered(server, media, monkeypatch):
     cache.clear()
     calls = []
-    real = sync.thumbnail
+    real = media_files.thumbnail
     monkeypatch.setattr(sync, "thumbnail", lambda n: calls.append(n) or real(n))
     for _ in range(2):
         with pytest.raises(urllib.error.HTTPError) as e:

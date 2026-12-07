@@ -13,11 +13,11 @@ from helpers import FAKE_AUTH, post
 import config
 import google_accounts
 import media
+import media_files
 import phone_uploads
 import schedule
 import settings
 import store
-import sync
 
 OTHER_AUTH = FAKE_AUTH.replace("test%40example.com", "family%40example.com")
 
@@ -94,8 +94,8 @@ def test_file_search_and_folder_filter_are_literal(media):
             "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,1,1,'uploaded',1)",
             (str(config.MEDIA / name),),
         )
-    assert [i["name"] for i in sync.list_files(folder="Photos/My_Trip")["items"]] == ["Photos/My_Trip/a.jpg"]
-    assert [i["name"] for i in sync.list_files(query="100%")["items"]] == ["Photos/100%/c.jpg"]
+    assert [i["name"] for i in media_files.list_files(folder="Photos/My_Trip")["items"]] == ["Photos/My_Trip/a.jpg"]
+    assert [i["name"] for i in media_files.list_files(query="100%")["items"]] == ["Photos/100%/c.jpg"]
 
 
 def test_bad_paging_time_is_ignored(server):

@@ -15,6 +15,7 @@ import config
 import downloads
 import google_library
 import live_photos
+import media_files
 import pausing
 import reclaim
 import settings
@@ -872,11 +873,11 @@ def test_one_trip_to_google_makes_both_thumbnail_sizes(library, monkeypatch):
     monkeypatch.setattr(Api, "get_thumbnail", fake)
     monkeypatch.setattr(config, "THUMBS", downloads.RECLAIM_DIR.parent / "thumbs")
     name = f"{ACC}\nBIG"
-    small = sync.google_thumb(name)
-    big = sync.google_thumb(name, sync.media.THUMB_BIG)
+    small = media_files.google_thumb(name)
+    big = media_files.google_thumb(name, sync.media.THUMB_BIG)
     assert calls == [("BIG", 640)]
     assert max(Image.open(small).size) == 320 and max(Image.open(big).size) == 640
-    assert sync.warm_google_thumbs(ACC, ["BIG", "SMALL"], wait=True) == 1  # BIG is here already
+    assert media_files.warm_google_thumbs(ACC, ["BIG", "SMALL"], wait=True) == 1  # BIG is here already
     assert calls == [("BIG", 640), ("SMALL", 640)]
 
 

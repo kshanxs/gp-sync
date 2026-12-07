@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 import cache
+import media_files
 import metrics
 import store
 import sync
@@ -53,7 +54,7 @@ def test_file_list_has_file_time(media):
         "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)",
         (str(media / "Photos" / "b.HEIC"), 200, 1700000000.5, "uploaded", 1),
     )
-    item = sync.list_files()["items"][0]
+    item = media_files.list_files()["items"][0]
     assert item["mtime"] == 1700000000
 
 

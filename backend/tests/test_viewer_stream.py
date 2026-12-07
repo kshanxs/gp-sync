@@ -11,10 +11,10 @@ import pytest
 from helpers import post
 
 import config
+import media_files
 import phone_uploads
 import stats
 import store
-import sync
 import uploader
 
 
@@ -43,7 +43,7 @@ def test_preview_of_a_photo(server, media):
     import io
 
     with Image.open(io.BytesIO(body)) as im:
-        assert max(im.size) == sync.PREVIEW_SIZE
+        assert max(im.size) == media_files.PREVIEW_SIZE
 
 
 def test_original_file_with_ranges(server, media):

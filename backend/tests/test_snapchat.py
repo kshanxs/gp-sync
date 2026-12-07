@@ -18,6 +18,7 @@ import albums
 import config
 import date_fixes
 import google_library
+import media_files
 import metrics
 import settings
 import snap_memories
@@ -378,7 +379,7 @@ def test_memories_are_found_matched_and_sent(snaps, server, monkeypatch):
     from unittest import mock
 
     with mock.patch.object(sync, "accounts", lambda: [(ACC, "auth")]):
-        assert sync.google_thumb_small(f"{ACC}\nKB") == snap_memories._small_thumb_path(ACC, "KB")
+        assert media_files.google_thumb_small(f"{ACC}\nKB") == snap_memories._small_thumb_path(ACC, "KB")
     assert client.api.calls == [] and client.api.sent == []
     r = snap_memories.snapchat_report(ACC)
     assert r["account"] == ACC and r["checked"] == 5 and not r["searching"]
@@ -474,7 +475,7 @@ def test_video_thumbnail_comes_from_its_poster(snaps):
     manifest("Photos/Snapchat", [{"file": "v.mp4", "id": "v", "kind": "video", "taken": T, "sha1": "",
                                   "poster": ".posters/v.jpg"}])  # fmt: skip
     uploader.scan()
-    thumb = sync.thumbnail("Photos/Snapchat/v.mp4")
+    thumb = media_files.thumbnail("Photos/Snapchat/v.mp4")
     assert thumb and thumb.exists()
 
 
