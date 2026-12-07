@@ -14,6 +14,7 @@ from test_free_storage import item
 
 import albums
 import config
+import deleted_in_google
 import google_accounts
 import google_library
 import live_photos
@@ -71,11 +72,13 @@ TRASHED_MS = 1_700_000_000_000
 
 
 def names():
-    return sorted(i["path"] for i in sync.gone_items())
+    return sorted(i["path"] for i in deleted_in_google.gone_items())
 
 
 def states(path):
-    return {a["account"]: a["state"] for i in sync.gone_items() if i["path"] == path for a in i["accounts"]}
+    return {
+        a["account"]: a["state"] for i in deleted_in_google.gone_items() if i["path"] == path for a in i["accounts"]
+    }
 
 
 class Api:
@@ -120,7 +123,7 @@ def test_only_what_went_through_googles_trash_is_the_users(gone):
         item(f"K-{A}", data=DATA[A]),  # still there
         item(f"K-{B}", data=DATA[B], trash_timestamp=TRASHED_MS),  # in the Trash: the user deleted it
     )  # c.mp4 vanished without the Trash: Google Photos never deletes that way, so not the user
-    got = {i["path"]: i for i in sync.gone_items()}
+    got = {i["path"]: i for i in deleted_in_google.gone_items()}
     assert sorted(got) == [B]
     assert got[B]["trashed"] == 1_700_000_000 and got[B]["accounts"][0]["state"] == "trash"
     assert got[B]["kind"] == "photo" and got[B]["size"] == 200 and got[B]["everywhere"] and got[B]["writable"]
@@ -150,12 +153,12 @@ def test_deleted_in_one_account_is_listed_with_the_accounts_that_still_have_it(g
     sent(C, account=TWO, table="copies")
     everything_but(C)
     library(TWO, item("C2", data=DATA[C]))  # the second account still has c.mp4
-    [i] = sync.gone_items()
+    [i] = deleted_in_google.gone_items()
     assert i["path"] == C and not i["everywhere"] and i["in_google"] == [TWO]
     assert states(C) == {MAIN: "trash", TWO: "present"}
     everything_but(C, account=TWO)
     library(TWO, item("C2", data=DATA[C], trash_timestamp=TRASHED_MS))
-    assert states(C) == {MAIN: "trash", TWO: "trash"} and sync.gone_items()[0]["everywhere"]
+    assert states(C) == {MAIN: "trash", TWO: "trash"} and deleted_in_google.gone_items()[0]["everywhere"]
 
 
 def test_files_being_replaced_in_google_are_not_listed(gone):
@@ -208,7 +211,7 @@ def test_a_snapchat_memory_is_found_by_any_copy_google_keeps(gone):
 
 def test_never_uploaded_again_by_any_sync(gone):
     everything_but(C)
-    sync.gone_check()
+    deleted_in_google.gone_check()
     assert store.q("SELECT account FROM gone_seen WHERE path=?", (str(config.MEDIA / C),)) == [(MAIN,)]
     store.q("DELETE FROM files WHERE path=?", (str(config.MEDIA / C),))  # even with no upload record
     google_accounts.save_account(SECOND)
@@ -220,27 +223,27 @@ def test_never_uploaded_again_by_any_sync(gone):
 
 def test_noticed_once_logged_and_forgotten_when_restored(gone, monkeypatch):
     logged = []
-    monkeypatch.setattr(sync, "log", lambda msg, kind="info", name=None: logged.append((kind, msg)))
+    monkeypatch.setattr(deleted_in_google, "log", lambda msg, kind="info", name=None: logged.append((kind, msg)))
     everything_but(C)
-    sync.gone_check()
-    sync.gone_check()
+    deleted_in_google.gone_check()
+    deleted_in_google.gone_check()
     assert logged == [("gone", f"{C} was deleted in Google Photos ({MAIN})")]
     assert store.state["gone"] == 1
     (config.MEDIA / B).unlink()  # gone here and in Google: nothing to note
     everything_but(B, C)
-    sync.gone_check()
+    deleted_in_google.gone_check()
     assert [m for _, m in logged if "b.HEIC" in m] == []
     everything_but()  # restored from Google's Trash
-    sync.gone_check()
+    deleted_in_google.gone_check()
     assert not store.q("SELECT 1 FROM gone_seen") and store.state["gone"] == 0
 
 
 def test_many_at_once_are_logged_as_one_line(gone, monkeypatch):
     logged = []
-    monkeypatch.setattr(sync, "log", lambda msg, kind="info", name=None: logged.append(msg))
-    monkeypatch.setattr(sync, "GONE_LOG_EACH", 1)
+    monkeypatch.setattr(deleted_in_google, "log", lambda msg, kind="info", name=None: logged.append(msg))
+    monkeypatch.setattr(deleted_in_google, "GONE_LOG_EACH", 1)
     everything_but(A, B, C)
-    sync.gone_check()
+    deleted_in_google.gone_check()
     assert logged == [f"3 files were deleted in Google Photos ({MAIN}): see Deleted in Google"]
 
 
@@ -261,7 +264,7 @@ def test_delete_in_the_other_accounts_too(gone, monkeypatch):
     everything_but(C)
     library(TWO, item("C2", data=DATA[C]))
     client = Client()
-    r = sync.gone_delete([C], local=False, google=True, make_client=lambda a: client)
+    r = deleted_in_google.gone_delete([C], local=False, google=True, make_client=lambda a: client)
     assert r["trashed"] == 1 and r["deleted"] == 0 and not r["failed"]
     assert client.api.trashed == [[dedup(C)]]
     assert (config.MEDIA / C).exists()
@@ -269,7 +272,7 @@ def test_delete_in_the_other_accounts_too(gone, monkeypatch):
                   (str(config.MEDIA / C),)) == [(MAIN, "trash", 0), (TWO, "trash", 1)]  # fmt: skip
     # The next library read shows it in the Trash there: noted, not logged as deleted by the user.
     logged = []
-    monkeypatch.setattr(sync, "log", lambda msg, kind="info", name=None: logged.append(msg))
+    monkeypatch.setattr(deleted_in_google, "log", lambda msg, kind="info", name=None: logged.append(msg))
     library(TWO, item("C2", data=DATA[C], trash_timestamp=5_000_000))
     assert states(C) == {MAIN: "trash", TWO: "trash"} and logged == []
 
@@ -283,7 +286,7 @@ def test_a_google_error_leaves_the_file_here(gone):
     def broken(a):
         raise RuntimeError("Google said no")
 
-    r = sync.gone_delete([C], local=True, google=True, make_client=broken)
+    r = deleted_in_google.gone_delete([C], local=True, google=True, make_client=broken)
     assert r["deleted"] == 0 and "Google said no" in r["failed"][0]["error"]
     assert (config.MEDIA / C).exists()
 
@@ -292,9 +295,9 @@ def test_a_read_only_folder_is_reported_and_left_alone(gone, monkeypatch):
     everything_but(C)
     real = os.access
     monkeypatch.setattr(sync.os, "access", lambda p, mode, **k: False if mode == os.W_OK else real(p, mode, **k))
-    [i] = sync.gone_items()
+    [i] = deleted_in_google.gone_items()
     assert not i["writable"]
-    r = sync.gone_delete([C])
+    r = deleted_in_google.gone_delete([C])
     assert r["deleted"] == 0 and "read-only" in r["failed"][0]["error"]
     assert (config.MEDIA / C).exists()
 
@@ -308,14 +311,14 @@ def test_the_upload_folder_is_used_when_the_photo_folder_is_read_only(gone, tmp_
     f.write_bytes(b"d")
     os.link(f, up / "d.jpg")
     monkeypatch.setattr(config, "UPLOAD_DIR", up)
-    monkeypatch.setattr(sync, "upload_folder_name", lambda: "Photos/Uploads")
+    monkeypatch.setattr(deleted_in_google, "upload_folder_name", lambda: "Photos/Uploads")
     real = os.access
     monkeypatch.setattr(
         sync.os, "access",
         lambda p, mode, **k: False if mode == os.W_OK and str(config.MEDIA) in str(p) else real(p, mode, **k),
     )  # fmt: skip
-    assert sync._gone_target(str(f)) == up / "d.jpg"
-    assert sync._gone_target(str(config.MEDIA / C)) is None
+    assert deleted_in_google._gone_target(str(f)) == up / "d.jpg"
+    assert deleted_in_google._gone_target(str(config.MEDIA / C)) is None
 
 
 def test_keep_hides_it_still_never_uploads_and_can_be_undone(gone, server):
@@ -345,11 +348,11 @@ def test_report_status_and_refresh(gone, server):
 
 
 def test_library_read_again_every_few_hours(gone):
-    assert not sync.gone_due(MAIN)  # never read: the user reads it the first time
-    library(MAIN, read=time.time() - sync.GONE_REFRESH - 5)
-    assert sync.gone_due(MAIN)
+    assert not deleted_in_google.gone_due(MAIN)  # never read: the user reads it the first time
+    library(MAIN, read=time.time() - deleted_in_google.GONE_REFRESH - 5)
+    assert deleted_in_google.gone_due(MAIN)
     store.meta_set(f"library_refreshed:{MAIN}", str(time.time()))
-    assert not sync.gone_due(MAIN)
+    assert not deleted_in_google.gone_due(MAIN)
 
 
 def test_free_storage_replacements_are_not_the_users(gone):
@@ -389,7 +392,7 @@ def test_notes_from_before_that_never_saw_the_trash_are_dropped(gone):
     store.q("INSERT INTO gone_seen (path, account, state, trash, seen, by_gp) VALUES (?,?,'deleted',0,1,0)",
            (str(config.MEDIA / C), MAIN))  # fmt: skip
     store.meta_set("gone_trash_only", "")
-    sync.gone_migrate()
+    deleted_in_google.gone_migrate()
     everything_but(emptied=(C,))
     assert names() == [] and not store.q("SELECT 1 FROM gone_seen")
     assert store.meta_get("gone_trash_only") == "1"
