@@ -573,7 +573,7 @@ The Python side uses [uv](https://docs.astral.sh/uv/) and [ruff](https://docs.as
 uv sync                    # install exact versions from uv.lock, plus ruff and pytest
 uv run ruff check .        # lint
 uv run ruff format .       # format
-uv run pytest              # tests (build the dashboard first), including checks that gpmc still has what sync.py uses
+uv run pytest              # tests (build the dashboard first), including checks that gpmc still has what the backend uses
 ```
 
 <details>
