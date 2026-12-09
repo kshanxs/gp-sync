@@ -9,7 +9,14 @@ import pytest
 import requests
 from helpers import FAKE_AUTH, FakeClient, post, time_at
 
+import config
+import google_accounts
+import google_library
+import metrics
+import stats
+import store
 import sync
+import uploader
 
 # --- gpmc contract: sync.py relies on these internals, so updates must keep them.
 
@@ -68,7 +75,7 @@ def http_error(code):
     ],
 )
 def test_outage_kind(error, expected):
-    result = sync.outage_kind(error)
+    result = google_library.outage_kind(error)
     assert (expected in result) if expected else result == ""
 
 
@@ -76,38 +83,38 @@ def test_outage_kind(error, expected):
 
 
 def test_scan_finds_only_media(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     names = sorted(Path(p).name for p, *_ in todo)
     assert names == ["a.jpg", "b.HEIC", "c.mp4"]
-    assert sync.state["library"]["files"] == 3
-    assert sync.state["library"]["bytes"] == 600
+    assert store.state["library"]["files"] == 3
+    assert store.state["library"]["bytes"] == 600
 
 
 def test_upload_records_results_and_retries(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     client = FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("bad file")})
-    sync.upload_all(client, todo)
-    status = dict((Path(p).name, s) for p, s in sync.q("SELECT path,status FROM files"))
+    uploader.upload_all(client, todo)
+    status = dict((Path(p).name, s) for p, s in store.q("SELECT path,status FROM files"))
     assert status == {"a.jpg": "uploaded", "b.HEIC": "exists", "c.mp4": "failed"}
 
     # Next scan only retries the failed file.
-    assert [Path(p).name for p, *_ in sync.scan()] == ["c.mp4"]
-    assert sync.state["library"]["synced_files"] == 2
+    assert [Path(p).name for p, *_ in uploader.scan()] == ["c.mp4"]
+    assert store.state["library"]["synced_files"] == 2
 
 
 def test_outage_does_not_use_up_retries(media):
-    todo = sync.scan()
+    todo = uploader.scan()
     client = FakeClient({"a.jpg": requests.ConnectionError("offline"), "b.HEIC": "uploading", "c.mp4": "uploading"})
-    sync.upload_all(client, todo)
-    assert sync.q("SELECT COUNT(*) FROM files WHERE status='failed'")[0][0] == 0
-    assert "connection" in sync.state["error"]
+    uploader.upload_all(client, todo)
+    assert store.q("SELECT COUNT(*) FROM files WHERE status='failed'")[0][0] == 0
+    assert "connection" in store.state["error"]
 
 
 def test_gives_up_after_max_attempts(media):
-    for _ in range(sync.MAX_ATTEMPTS):
-        todo = [t for t in sync.scan() if Path(t[0]).name == "a.jpg"]
-        sync.upload_all(FakeClient({"a.jpg": KeyError("bad")}), todo)
-    assert "a.jpg" not in [Path(p).name for p, *_ in sync.scan()]
+    for _ in range(config.MAX_ATTEMPTS):
+        todo = [t for t in uploader.scan() if Path(t[0]).name == "a.jpg"]
+        uploader.upload_all(FakeClient({"a.jpg": KeyError("bad")}), todo)
+    assert "a.jpg" not in [Path(p).name for p, *_ in uploader.scan()]
 
 
 # --- web page and API
@@ -129,7 +136,7 @@ def test_auth_saved_privately(server):
     assert post(server + "/api/auth", b"auth=nonsense")[0] == 400
     code, _ = post(server + "/api/auth", b"auth=" + urllib.request.quote(" junk " + FAKE_AUTH).encode())
     assert code == 200
-    saved = sync._account_file("test@example.com")
+    saved = google_accounts._account_file("test@example.com")
     assert saved.read_text() == FAKE_AUTH
     assert oct(os.stat(saved).st_mode & 0o777) == "0o600"
     with urllib.request.urlopen(server + "/api/status") as r:
@@ -137,15 +144,15 @@ def test_auth_saved_privately(server):
 
 
 def test_pause_toggles(server):
-    sync.PAUSE_FILE.unlink(missing_ok=True)
+    config.PAUSE_FILE.unlink(missing_ok=True)
     post(server + "/api/pause")
-    assert sync.PAUSE_FILE.exists()
+    assert config.PAUSE_FILE.exists()
     post(server + "/api/pause")
-    assert not sync.PAUSE_FILE.exists()
+    assert not config.PAUSE_FILE.exists()
 
 
 def test_network_counters():
-    rx, tx = sync.read_net_counters()
+    rx, tx = metrics.read_net_counters()
     assert rx >= 0 and tx >= 0
 
 
@@ -154,54 +161,54 @@ def test_network_counters():
 
 def test_stats_add_up_per_hour(clean_stats):
     t = 1_800_000_000  # a fixed moment
-    sync.add_stats(t, photos=1, photo_bytes=100)
-    sync.add_stats(t + 10, photos=2, photo_bytes=50, peak_up=10.0)
-    sync.add_stats(t + 20, net_sent=7, peak_up=5.0)
-    row = sync.sq("SELECT photos, photo_bytes, net_sent, peak_up FROM hourly")
+    metrics.add_stats(t, photos=1, photo_bytes=100)
+    metrics.add_stats(t + 10, photos=2, photo_bytes=50, peak_up=10.0)
+    metrics.add_stats(t + 20, net_sent=7, peak_up=5.0)
+    row = store.sq("SELECT photos, photo_bytes, net_sent, peak_up FROM hourly")
     assert row == [(3, 150, 7, 10.0)]
 
 
 def test_history_groups_days_in_viewer_time_zone(clean_stats):
     # 23:30 UTC belongs to the next day in India (UTC+5:30).
     t = time_at("2026-11-03 23:30")
-    sync.add_stats(t, videos=1, video_bytes=10)
-    utc = {d["day"]: d for d in sync.history(3650, 0)["data"]}
-    india = {d["day"]: d for d in sync.history(3650, 330)["data"]}
+    metrics.add_stats(t, videos=1, video_bytes=10)
+    utc = {d["day"]: d for d in metrics.history(3650, 0)["data"]}
+    india = {d["day"]: d for d in metrics.history(3650, 330)["data"]}
     assert utc["2026-11-03"]["videos"] == 1
     assert india["2026-11-04"]["videos"] == 1
 
 
 def test_history_window(clean_stats):
-    sync.add_stats(sync.time.time() - 400 * 86400, photos=1)
-    sync.add_stats(sync.time.time(), photos=1)
-    assert len(sync.history(30, 0)["data"]) == 1
-    assert sync.totals()["photos"] == 2
+    metrics.add_stats(sync.time.time() - 400 * 86400, photos=1)
+    metrics.add_stats(sync.time.time(), photos=1)
+    assert len(metrics.history(30, 0)["data"]) == 1
+    assert stats.totals()["photos"] == 2
 
 
 def test_backfill_from_existing_uploads(clean_stats, media):
     t = time_at("2026-10-01 12:00")
     for name, status in (("a.jpg", "uploaded"), ("c.mp4", "uploaded"), ("b.HEIC", "exists")):
-        path = next(str(p) for p in sync.MEDIA.rglob(name))
-        sync.q(
+        path = next(str(p) for p in config.MEDIA.rglob(name))
+        store.q(
             "INSERT OR REPLACE INTO files (path,size,mtime,status,media_key,error,attempts,updated)"
             " VALUES (?,?,?,?,?,?,0,?)",
             (path, 5, 0, status, "k", "", t),
         )
-    sync.backfill_stats()
-    sync.backfill_stats()  # second run must not double count
-    tot = sync.totals()
+    metrics.backfill_stats()
+    metrics.backfill_stats()  # second run must not double count
+    tot = stats.totals()
     assert (tot["photos"], tot["videos"], tot["existing"], tot["photo_bytes"]) == (1, 1, 1, 5)
 
 
 def test_upload_records_daily_stats(clean_stats, media):
-    todo = sync.scan()
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
-    tot = sync.totals()
+    todo = uploader.scan()
+    uploader.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("x")}), todo)
+    tot = stats.totals()
     assert (tot["photos"], tot["existing"], tot["failed"], tot["photo_bytes"]) == (1, 1, 1, 100)
 
 
 def test_history_api(server, clean_stats):
-    sync.add_stats(photos=4)
+    metrics.add_stats(photos=4)
     with urllib.request.urlopen(server + "/api/history?days=7&tz=330") as r:
         data = json.load(r)
     assert data["days"] == 7 and data["tz_offset_min"] == 330

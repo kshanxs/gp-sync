@@ -17,8 +17,16 @@ from gpmc.db import Storage
 from gpmc.models import MediaItem
 from helpers import post
 
+import albums
+import config
+import date_fixes
+import google_library
+import live_photos
 import media
+import settings
+import store
 import sync
+import uploader
 
 ACC = "test@example.com"
 DAY = 86400
@@ -48,7 +56,7 @@ def movie(created):
 
 
 def put(name, data, mtime):
-    p = sync.MEDIA / name
+    p = config.MEDIA / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)
     os.utime(p, (mtime, mtime))
@@ -138,35 +146,35 @@ class GpmcLike:
 
 @pytest.fixture
 def dates(media, tmp_path, monkeypatch):
-    sync.sq("DELETE FROM media_dates")
-    sync.sq("DELETE FROM undated_album")
-    sync.q("DELETE FROM albums")
-    sync.q("DELETE FROM copies")
-    sync._dates_checked.clear()
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
-    sync.dates_state.clear()
-    monkeypatch.setitem(sync.state, "phase", "idle")  # date checks only run while idle
-    for p in list(sync.MEDIA.rglob("*")):
+    store.sq("DELETE FROM media_dates")
+    store.sq("DELETE FROM undated_album")
+    store.q("DELETE FROM albums")
+    store.q("DELETE FROM copies")
+    date_fixes._dates_checked.clear()
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
+    date_fixes.dates_state.clear()
+    monkeypatch.setitem(store.state, "phase", "idle")  # date checks only run while idle
+    for p in list(config.MEDIA.rglob("*")):
         if p.is_file():
             p.unlink()
-    return sync.MEDIA
+    return config.MEDIA
 
 
 def upload(client, *paths):
     todo = [(str(p), p.stat().st_size, p.stat().st_mtime, ACC) for p in paths]
-    sync.upload_all(client, todo, ACC)
+    uploader.upload_all(client, todo, ACC)
 
 
 def test_undated_upload_gets_the_earliest_identical_copy(dates):
     snap = jpeg()
     early = put("Photos/old/a.jpg", snap, 1_700_000_000)
     late = put("Photos/new/b.jpg", snap, 1_700_000_000 + 5 * DAY)
-    sync.scan()  # the index lists both files
+    uploader.scan()  # the index lists both files
     client = GpmcLike()
     upload(client, late)
     assert client.api.sent == [1_700_000_000]  # not the later copy's time
-    assert sync.sq("SELECT sent, inside FROM media_dates WHERE path=?", (str(late),)) == [(1_700_000_000, 0)]
-    assert sync.sq("SELECT sha1 FROM media_dates WHERE path=?", (str(early),))[0][0] == hashlib.sha1(snap).hexdigest()
+    assert store.sq("SELECT sent, inside FROM media_dates WHERE path=?", (str(late),)) == [(1_700_000_000, 0)]
+    assert store.sq("SELECT sha1 FROM media_dates WHERE path=?", (str(early),))[0][0] == hashlib.sha1(snap).hexdigest()
 
 
 def test_dated_photo_keeps_gpmc_behaviour(dates):
@@ -174,7 +182,7 @@ def test_dated_photo_keeps_gpmc_behaviour(dates):
     client = GpmcLike()
     upload(client, p)
     assert client.api.sent == [1_700_000_000]  # file time; Google uses the date inside anyway
-    assert sync.sq("SELECT inside, sent FROM media_dates WHERE path=?", (str(p),)) == [(1, None)]
+    assert store.sq("SELECT inside, sent FROM media_dates WHERE path=?", (str(p),)) == [(1, None)]
 
 
 def test_upload_dates_stay_in_their_own_thread(dates):
@@ -187,7 +195,7 @@ def test_upload_dates_stay_in_their_own_thread(dates):
     sent = {}
 
     def dated():
-        with sync.upload_date(client, 1_600_000_000):
+        with google_library.upload_date(client, 1_600_000_000):
             inside.set()
             other.wait(2)
             sent["dated"] = client.api.commit_upload(upload_response_decoded={}, file_name="a", sha1_hash=b"a",
@@ -207,15 +215,17 @@ def test_picked_date_wins(dates):
     p = put("Photos/d.jpg", jpeg(), 1_700_000_000)
     first = GpmcLike()
     upload(first, p)
-    sync.dates_set("Photos/d.jpg", 1_600_000_000)
-    assert sync.best_date(str(p), p.stat().st_size, p.stat().st_mtime, hashlib.sha1(p.read_bytes()).hexdigest()) == (
+    date_fixes.dates_set("Photos/d.jpg", 1_600_000_000)
+    assert date_fixes.best_date(
+        str(p), p.stat().st_size, p.stat().st_mtime, hashlib.sha1(p.read_bytes()).hexdigest()
+    ) == (
         1_600_000_000,
         "manual",
     )
     with pytest.raises(ValueError):
-        sync.dates_set("Photos/d.jpg", sync.time.time() + 10 * DAY)
+        date_fixes.dates_set("Photos/d.jpg", sync.time.time() + 10 * DAY)
     with pytest.raises(ValueError):
-        sync.dates_set("Photos/nope.jpg", 1_600_000_000)
+        date_fixes.dates_set("Photos/nope.jpg", 1_600_000_000)
 
 
 # ---- album for files without a date
@@ -224,32 +234,32 @@ def test_picked_date_wins(dates):
 def test_album_waits_for_the_choice_then_adds_once(dates):
     put("Photos/e.jpg", jpeg(), 1_700_000_000)
     put("Photos/f.jpg", jpeg("2020:01:01 12:00:00", (0, 0, 200)), 1_700_000_000)
-    sync.scan()
+    uploader.scan()
     client = GpmcLike()
-    upload(client, sync.MEDIA / "Photos/e.jpg", sync.MEDIA / "Photos/f.jpg")
-    assert not sync.undated_album_step(lambda a: client)  # not asked yet
-    sync.update_settings({"undated": {"asked": True}})
-    assert sync.undated_album_step(lambda a: client)
+    upload(client, config.MEDIA / "Photos/e.jpg", config.MEDIA / "Photos/f.jpg")
+    assert not date_fixes.undated_album_step(lambda a: client)  # not asked yet
+    settings.update_settings({"undated": {"asked": True}})
+    assert date_fixes.undated_album_step(lambda a: client)
     assert list(client.api.albums.values()) == [("Date unknown", ["KEY1"])]  # only the undated one
-    assert not sync.undated_album_step(lambda a: client)  # already there
-    sync.update_settings({"undated": {"name": "  No   date  "}})
-    assert sync.get_settings()["undated"]["name"] == "No date"
-    assert sync.undated_album_step(lambda a: client)  # a new name: a new album
+    assert not date_fixes.undated_album_step(lambda a: client)  # already there
+    settings.update_settings({"undated": {"name": "  No   date  "}})
+    assert settings.get_settings()["undated"]["name"] == "No date"
+    assert date_fixes.undated_album_step(lambda a: client)  # a new name: a new album
     assert ("No date", ["KEY1"]) in client.api.albums.values()
-    sync.update_settings({"undated": {"album": False, "name": ""}})
-    assert sync.get_settings()["undated"] == {"album": False, "name": "Date unknown", "asked": True}
+    settings.update_settings({"undated": {"album": False, "name": ""}})
+    assert settings.get_settings()["undated"] == {"album": False, "name": "Date unknown", "asked": True}
 
 
 def test_album_adds_new_files_after_older_ones_got_a_date(dates):
     # One file was added to the album and later got a date of its own; a new undated file must
     # still be added even though the album already lists as many paths as there are undated files.
     put("Photos/new.jpg", jpeg(), 1_700_000_000)
-    sync.scan()
+    uploader.scan()
     client = GpmcLike()
-    upload(client, sync.MEDIA / "Photos/new.jpg")
-    sync.update_settings({"undated": {"asked": True}})
-    sync.sq("INSERT INTO undated_album VALUES (?,?,?)", (str(sync.MEDIA / "Photos/old.jpg"), ACC, "Date unknown"))
-    assert sync.undated_album_step(lambda a: client)
+    upload(client, config.MEDIA / "Photos/new.jpg")
+    settings.update_settings({"undated": {"asked": True}})
+    store.sq("INSERT INTO undated_album VALUES (?,?,?)", (str(config.MEDIA / "Photos/old.jpg"), ACC, "Date unknown"))
+    assert date_fixes.undated_album_step(lambda a: client)
     assert list(client.api.albums.values()) == [("Date unknown", ["KEY1"])]
 
 
@@ -258,7 +268,7 @@ def test_album_adds_new_files_after_older_ones_got_a_date(dates):
 
 def library_item(sha1hex, when, **kw):
     return MediaItem(
-        media_key="OLD", file_name="x.jpg", dedup_key=sync._b64_hash(bytes.fromhex(sha1hex)), is_canonical=True,
+        media_key="OLD", file_name="x.jpg", dedup_key=albums._b64_hash(bytes.fromhex(sha1hex)), is_canonical=True,
         type=1, caption=kw.pop("caption", None), collection_id="", size_bytes=1, quota_charged_bytes=0,
         origin="self", content_version=1, utc_timestamp=when * 1000, server_creation_timestamp=0, **kw,
     )  # fmt: skip
@@ -269,46 +279,46 @@ def test_fix_round_trip(dates):
     sha1hex = hashlib.sha1(snap).hexdigest()
     early = put("Photos/a/early.jpg", snap, 1_700_000_000)
     late = put("Photos/b/late.jpg", snap, 1_700_000_000 + 3 * DAY)
-    sync.scan()
+    uploader.scan()
     # Uploaded by an older version: Google got the later copy's time.
-    sync.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
+    store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'uploaded','OLD',?,?,?)",
            (str(late), len(snap), late.stat().st_mtime, ACC, sha1hex, 1))  # fmt: skip
-    sync.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
+    store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'exists','OLD',?,?,?)",
            (str(early), len(snap), early.stat().st_mtime, ACC, sha1hex, 1))  # fmt: skip
-    sync.dates_some()
-    db = sync._library_db(ACC)
+    date_fixes.dates_some()
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
         st.update([library_item(sha1hex, 1_700_000_000 + 3 * DAY, is_favorite=True, caption="Shimla")])
-    sync.meta_set(f"library_refreshed:{ACC}", "10")
+    store.meta_set(f"library_refreshed:{ACC}", "10")
 
-    r = sync.dates_report(ACC)
+    r = date_fixes.dates_report(ACC)
     late_item = next(i for i in r["items"] if i["name"] == "Photos/b/late.jpg")
     assert late_item["wrong"] and late_item["best"] == 1_700_000_000 and late_item["source"] == "copy"
     assert r["wrong"] == 1 and len(r["items"]) == 1  # both copies are the same item in Google: listed once
 
     client = GpmcLike(google={bytes.fromhex(sha1hex)})
-    assert sync.dates_fix(["Photos/b/late.jpg", "Photos/nope.jpg"]) == {"queued": 1}
-    waiting = next(i for i in sync.dates_report(ACC)["items"] if i["name"] == "Photos/b/late.jpg")
+    assert date_fixes.dates_fix(["Photos/b/late.jpg", "Photos/nope.jpg"]) == {"queued": 1}
+    waiting = next(i for i in date_fixes.dates_report(ACC)["items"] if i["name"] == "Photos/b/late.jpg")
     assert waiting["previous_google"] == 1_700_000_000 + 3 * DAY
     assert waiting["previous_google_source"] == "google"
     # Paused for the account: nothing is touched in Google.
-    sync.meta_set(f"dates_paused:{ACC}", "1")
-    assert not sync.datefix_step(lambda a: client) and client.api.calls == []
-    assert sync.dates_report(ACC)["paused"]
-    sync.meta_set(f"dates_paused:{ACC}", "0")
+    store.meta_set(f"dates_paused:{ACC}", "1")
+    assert not date_fixes.datefix_step(lambda a: client) and client.api.calls == []
+    assert date_fixes.dates_report(ACC)["paused"]
+    store.meta_set(f"dates_paused:{ACC}", "0")
     # One step: Google's copy goes (Trash, then out of it) and the file is uploaded with the right date.
-    assert sync.datefix_step(lambda a: client)
-    dedup = sync._b64_hash(bytes.fromhex(sha1hex))
+    assert date_fixes.datefix_step(lambda a: client)
+    dedup = albums._b64_hash(bytes.fromhex(sha1hex))
     assert client.api.calls[:2] == [("trash", [dedup]), ("delete", [dedup])]
     assert client.api.sent == [1_700_000_000]
-    assert ("favorite", sync._b64_hash(bytes.fromhex(sha1hex)), True) in client.api.calls
-    assert ("caption", sync._b64_hash(bytes.fromhex(sha1hex)), "Shimla") in client.api.calls
-    assert sync.q("SELECT media_key, status FROM files WHERE path=?", (str(late),)) == [("KEY1", "uploaded")]
-    assert sync.sq("SELECT fix, sent FROM media_dates WHERE path=?", (str(late),)) == [("done", 1_700_000_000)]
-    fixed = next(i for i in sync.dates_report(ACC)["items"] if i["name"] == "Photos/b/late.jpg")
+    assert ("favorite", albums._b64_hash(bytes.fromhex(sha1hex)), True) in client.api.calls
+    assert ("caption", albums._b64_hash(bytes.fromhex(sha1hex)), "Shimla") in client.api.calls
+    assert store.q("SELECT media_key, status FROM files WHERE path=?", (str(late),)) == [("KEY1", "uploaded")]
+    assert store.sq("SELECT fix, sent FROM media_dates WHERE path=?", (str(late),)) == [("done", 1_700_000_000)]
+    fixed = next(i for i in date_fixes.dates_report(ACC)["items"] if i["name"] == "Photos/b/late.jpg")
     assert not fixed["wrong"] and fixed["fix"] == "done"
     assert fixed["previous_google"] == 1_700_000_000 + 3 * DAY
     assert fixed["google"] == fixed["best"] == 1_700_000_000
@@ -319,23 +329,23 @@ def test_fix_round_trip(dates):
 def test_date_report_does_not_invent_google_date(dates):
     p = put("Photos/old.jpg", jpeg(), 1_700_000_000)
     sha1hex = hashlib.sha1(p.read_bytes()).hexdigest()
-    sync.q(
+    store.q(
         "INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
         "VALUES (?,?,?,'uploaded','',?,?,100)",
         (str(p), p.stat().st_size, p.stat().st_mtime, ACC, sha1hex),
     )
-    sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
-    sync.meta_set(f"library_refreshed:{ACC}", "0")
-    item = sync.dates_report(ACC)["items"][0]
+    live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    store.meta_set(f"library_refreshed:{ACC}", "0")
+    item = date_fixes.dates_report(ACC)["items"][0]
     assert item["google"] is None and item["google_source"] == "unknown"
     assert item["best"] == 1_700_000_000 and not item["google_url"]
 
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha1hex, 1_700_000_000 + DAY)])
-    sync.meta_set(f"library_refreshed:{ACC}", "200")
-    item = sync.dates_report(ACC)["items"][0]
+    store.meta_set(f"library_refreshed:{ACC}", "200")
+    item = date_fixes.dates_report(ACC)["items"][0]
     assert item["google"] == 1_700_000_000 + DAY and item["google_source"] == "google"
     assert item["best"] == 1_700_000_000 and item["wrong"]
     assert item["google_url"] == "https://photos.google.com/photo/OLD"
@@ -348,8 +358,8 @@ def test_old_date_database_migrates_without_losing_rows():
         "manual REAL, sent REAL, fix TEXT, error TEXT, favorite INTEGER, archived INTEGER, caption TEXT, updated REAL)"
     )
     conn.execute("INSERT INTO media_dates (path, fix) VALUES ('photo.jpg', 'done')")
-    sync._create_stats_tables(conn)
-    sync._create_stats_tables(conn)  # safe on the next startup
+    store._create_stats_tables(conn)
+    store._create_stats_tables(conn)  # safe on the next startup
     assert conn.execute("SELECT fix, previous_google, previous_google_source FROM media_dates").fetchone() == (
         "done",
         None,
@@ -364,38 +374,38 @@ def test_an_earlier_date_in_google_is_kept(dates):
     snap = jpeg()
     sha1hex = hashlib.sha1(snap).hexdigest()
     p = put("Photos/phone.jpg", snap, 1_700_000_000)
-    sync.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
+    store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'exists','OLD',?,?,1)", (str(p), len(snap), p.stat().st_mtime, ACC, sha1hex))  # fmt: skip
-    sync.date_facts(str(p), len(snap), p.stat().st_mtime)
-    db = sync._library_db(ACC)
+    live_photos.date_facts(str(p), len(snap), p.stat().st_mtime)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as st:
         st.update([library_item(sha1hex, 1_700_000_000 - 60 * DAY)])
-    sync.meta_set(f"library_refreshed:{ACC}", "10")
-    item = sync.dates_report(ACC)["items"][0]
+    store.meta_set(f"library_refreshed:{ACC}", "10")
+    item = date_fixes.dates_report(ACC)["items"][0]
     assert not item["wrong"] and item["source"] == "google" and item["best"] == 1_700_000_000 - 60 * DAY
-    sync.dates_set("Photos/phone.jpg", 1_650_000_000)
-    item = sync.dates_report(ACC)["items"][0]
+    date_fixes.dates_set("Photos/phone.jpg", 1_650_000_000)
+    item = date_fixes.dates_report(ACC)["items"][0]
     assert item["wrong"] and item["source"] == "manual"
 
 
 def test_fix_waits_while_google_still_has_it_in_trash(dates):
     snap = jpeg()
     p = put("Photos/t.jpg", snap, 1_700_000_000)
-    sync.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
+    store.q("INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
            "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
            (str(p), len(snap), p.stat().st_mtime, ACC, hashlib.sha1(snap).hexdigest()))  # fmt: skip
-    sync.date_facts(str(p), len(snap), p.stat().st_mtime)
-    sync.dates_fix(["Photos/t.jpg"])
+    live_photos.date_facts(str(p), len(snap), p.stat().st_mtime)
+    date_fixes.dates_fix(["Photos/t.jpg"])
 
     class TrashClient(GpmcLike):
         def _upload_file(self, file_path, *a, progress_callback=None, **k):
             progress_callback({"phase": "skipped"})  # the hash lookup missed, the upload found it
             return {str(file_path): "OLD"}
 
-    assert not sync.datefix_step(lambda a: TrashClient())
-    assert sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)]
-    assert sync.dates_cancel(["Photos/t.jpg"]) == {"cancelled": 1}
+    assert not date_fixes.datefix_step(lambda a: TrashClient())
+    assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)]
+    assert date_fixes.dates_cancel(["Photos/t.jpg"]) == {"cancelled": 1}
 
 
 class KeepingApi(FakeApi):
@@ -416,19 +426,19 @@ def test_fix_retries_when_google_keeps_it_and_recheck_retries_now(dates, server,
     ]
     for p, account in zip(paths, (ACC, ACC, other), strict=True):
         digest = hashlib.sha1(p.read_bytes()).hexdigest()
-        sync.q(
+        store.q(
             "INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
             "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
             (str(p), p.stat().st_size, p.stat().st_mtime, account, digest),
         )
-        sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
-    sync.dates_fix([f"Photos/{p.name}" for p in paths])
+        live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    date_fixes.dates_fix([f"Photos/{p.name}" for p in paths])
     client = GpmcLike(google={hashlib.sha1(p.read_bytes()).digest() for p in paths})
     client.api.__class__ = KeepingApi
-    assert not sync.datefix_step(lambda _account: client)
+    assert not date_fixes.datefix_step(lambda _account: client)
     assert client.api.sent == []  # nothing uploaded while Google still has them
-    assert all(sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)] for p in paths)
-    sync.reclaim_wake.clear()
+    assert all(store.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)] for p in paths)
+    google_library.reclaim_wake.clear()
 
     # Retry now: only the selected file of this account; another account and invalid paths are ignored.
     client.api.google.remove(hashlib.sha1(paths[0].read_bytes()).digest())
@@ -437,11 +447,11 @@ def test_fix_retries_when_google_keeps_it_and_recheck_retries_now(dates, server,
         json.dumps({"account": ACC, "paths": ["Photos/one.jpg", "Photos/other.jpg", "../other.jpg"]}).encode(),
     )
     assert code == 200 and json.loads(body) == {"queued": 1}
-    assert sync.reclaim_wake.is_set()
-    assert sync.datefix_step(lambda _account: client)
+    assert google_library.reclaim_wake.is_set()
+    assert date_fixes.datefix_step(lambda _account: client)
     assert len(client.api.sent) == 1
-    assert sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(paths[0]),)) == [("done",)]
-    assert sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(paths[1]),)) == [("in_google",)]
+    assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(paths[0]),)) == [("done",)]
+    assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(paths[1]),)) == [("in_google",)]
 
     code, body = post(f"{server}/api/dates/recheck", json.dumps({"account": ACC, "all": True}).encode())
     assert code == 200 and json.loads(body) == {"queued": 1}
@@ -452,30 +462,30 @@ def test_fix_retries_when_google_keeps_it_and_recheck_retries_now(dates, server,
 def test_changed_file_is_never_replaced(dates):
     p = put("Photos/c.jpg", jpeg(), 1_700_000_000)
     digest = hashlib.sha1(p.read_bytes()).digest()
-    sync.q(
+    store.q(
         "INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
         "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
         (str(p), p.stat().st_size, p.stat().st_mtime, ACC, digest.hex()),
     )
-    sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
-    sync.dates_fix(["Photos/c.jpg"])
+    live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    date_fixes.dates_fix(["Photos/c.jpg"])
     p.write_bytes(jpeg(color=(1, 2, 3)))  # edited here after it was uploaded
     client = GpmcLike(google={digest})
-    sync.datefix_step(lambda _account: client)
+    date_fixes.datefix_step(lambda _account: client)
     assert client.api.calls == [] and client.api.sent == []
-    assert sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("failed",)]
+    assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("failed",)]
 
 
 def test_recheck_still_respects_google_trash(dates):
     p = put("Photos/trash.jpg", jpeg(), 1_700_000_000)
     digest = hashlib.sha1(p.read_bytes()).hexdigest()
-    sync.q(
+    store.q(
         "INSERT INTO files (path, size, mtime, status, media_key, account, sha1, updated) "
         "VALUES (?,?,?,'uploaded','OLD',?,?,1)",
         (str(p), p.stat().st_size, p.stat().st_mtime, ACC, digest),
     )
-    sync.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
-    sync.dates_fix(["Photos/trash.jpg"])
+    live_photos.date_facts(str(p), p.stat().st_size, p.stat().st_mtime)
+    date_fixes.dates_fix(["Photos/trash.jpg"])
 
     class TrashClient(GpmcLike):
         def _upload_file(self, file_path, *a, progress_callback=None, **k):
@@ -483,18 +493,18 @@ def test_recheck_still_respects_google_trash(dates):
             return {str(file_path): "OLD"}
 
     client = TrashClient()
-    assert not sync.datefix_step(lambda _account: client)
-    assert sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)]
-    assert sync.dates_recheck(ACC, ["Photos/trash.jpg"]) == {"queued": 1}
-    assert not sync.datefix_step(lambda _account: client)
-    assert sync.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)]
+    assert not date_fixes.datefix_step(lambda _account: client)
+    assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)]
+    assert date_fixes.dates_recheck(ACC, ["Photos/trash.jpg"]) == {"queued": 1}
+    assert not date_fixes.datefix_step(lambda _account: client)
+    assert store.sq("SELECT fix FROM media_dates WHERE path=?", (str(p),)) == [("in_google",)]
     assert not client.api.sent
 
 
 def test_library_filter_and_api(dates, server):
     p = put("Photos/u.jpg", jpeg(), 1_700_000_000)
     put("Photos/v.jpg", jpeg("2020:01:01 12:00:00"), 1_700_000_000)
-    upload(GpmcLike(), p, sync.MEDIA / "Photos/v.jpg")
+    upload(GpmcLike(), p, config.MEDIA / "Photos/v.jpg")
     with urllib.request.urlopen(f"{server}/api/files?status=undated") as r:
         items = json.load(r)["items"]
     assert [(i["name"], i["undated"]) for i in items] == [("Photos/u.jpg", True)]
@@ -524,19 +534,19 @@ def test_undated_files_learn_their_date_from_the_dated_files_around_them(media, 
     """Dated files copied together moved by the same amount from their real dates (here, copied
     three days later): an undated file copied with them moved by that much too. In a numbered run
     it sits between two dated neighbours. Files around it that disagree date nothing."""
-    sync.sq("DELETE FROM media_dates")
-    sync.q("DELETE FROM files")
+    store.sq("DELETE FROM media_dates")
+    store.q("DELETE FROM files")
     T, H, D = 1_700_000_000, 3600, 86400
     library = []
 
     def dated(path, mtime, taken):
         key = f"K{len(library)}"
         library.append((key, f"d{len(library)}", taken * 1000))  # Google keeps milliseconds
-        sync.sq("INSERT INTO media_dates (path, size, mtime, inside) VALUES (?, 1, ?, 1)", (path, mtime))
-        sync.q("INSERT INTO files (path, status, account, media_key) VALUES (?, 'uploaded', ?, ?)", (path, ACC, key))
+        store.sq("INSERT INTO media_dates (path, size, mtime, inside) VALUES (?, 1, ?, 1)", (path, mtime))
+        store.q("INSERT INTO files (path, status, account, media_key) VALUES (?, 'uploaded', ?, ?)", (path, ACC, key))
 
     def undated(path, mtime):
-        sync.sq("INSERT INTO media_dates (path, size, mtime, inside) VALUES (?, 1, ?, 0)", (path, mtime))
+        store.sq("INSERT INTO media_dates (path, size, mtime, inside) VALUES (?, 1, ?, 0)", (path, mtime))
 
     for i in range(4):  # a folder copied three days after the photos were taken
         dated(f"/m/trip/a{i}x.jpg", T + 3 * D + i * 60, T + i * 60)
@@ -548,13 +558,13 @@ def test_undated_files_learn_their_date_from_the_dated_files_around_them(media, 
         dated(f"/m/mixed/b{i}x.jpg", T + i * 60 + shift, T + i * 60)
     undated("/m/mixed/lost.jpg", T + 30)
 
-    monkeypatch.setattr(sync, "accounts", lambda: [(ACC, "")])
-    monkeypatch.setattr(sync, "_library_stamp", lambda a: ("fixed",))
-    monkeypatch.setattr(sync, "_library_rows", lambda a, sql, args=(): library)
-    sync._learned_cache[0] = None
-    found = sync.learned_dates()
+    monkeypatch.setattr(date_fixes, "accounts", lambda: [(ACC, "")])
+    monkeypatch.setattr(date_fixes, "_library_stamp", lambda a: ("fixed",))
+    monkeypatch.setattr(date_fixes, "_library_rows", lambda a, sql, args=(): library)
+    date_fixes._learned_cache[0] = None
+    found = date_fixes.learned_dates()
     assert found["/m/trip/shared.jpg"] == (T + 90, "like 4 dated files copied with it")
     assert found["/m/cam/IMG_0101.JPG"] == (T + H, "between IMG_0100.JPG and IMG_0104.JPG")
     assert "/m/mixed/lost.jpg" not in found
-    facts = sync.best_date_facts()
-    assert sync.best_date("/m/trip/shared.jpg", 1, T + 3 * D + 90, "", facts=facts) == (T + 90, "learned")
+    facts = date_fixes.best_date_facts()
+    assert date_fixes.best_date("/m/trip/shared.jpg", 1, T + 3 * D + 90, "", facts=facts) == (T + 90, "learned")

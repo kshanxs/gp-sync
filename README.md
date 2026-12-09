@@ -521,7 +521,19 @@ Each day has `photos`, `videos`, `photo_bytes`, `video_bytes`, `existing`, `fail
 
 ```text
 backend/        Python: sync engine and REST API
-  sync.py         web server, scanning, uploads and Google work
+  sync.py         the web server (Handler), Folders page reports, health and status, main()
+  config.py       settings from the environment, paths, constants
+  store.py        state.db (SQLite), stats.db (Turso), the log and shared runtime state
+  settings.py     the user's settings and time zone
+  google_accounts.py, google_library.py  logins, the gpmc client and each library's local copy
+  stats.py, metrics.py, schedule.py      activity history, per-minute metrics, upload hours
+  uploader.py     scanning the folders and the upload rounds
+  media_files.py  hashes, thumbnails, previews and the file list
+  precheck.py     check first, then sync (an account added to a folder)
+  reclaim.py, downloads.py, account_jobs.py  free storage, copies, mirror, checker and their worker
+  date_fixes.py, live_photos.py, snap_memories.py, deleted_in_google.py, phone_uploads.py
+                  one feature each
+  albums.py, alerts.py, pausing.py       albums, push alerts, pause controls
   cli.py          the gpsync command
   provenance.py   where a file came from (Sources) and Snapchat date estimates
   snapchat.py     Snapchat Memories: the export list and finding memories in Google
@@ -561,7 +573,7 @@ The Python side uses [uv](https://docs.astral.sh/uv/) and [ruff](https://docs.as
 uv sync                    # install exact versions from uv.lock, plus ruff and pytest
 uv run ruff check .        # lint
 uv run ruff format .       # format
-uv run pytest              # tests (build the dashboard first), including checks that gpmc still has what sync.py uses
+uv run pytest              # tests (build the dashboard first), including checks that gpmc still has what the backend uses
 ```
 
 <details>
@@ -590,7 +602,7 @@ Colours and components are in `web/src/style.css`.
 - Choosing a folder's accounts goes through `web/src/lib/folder-accounts.ts` (the chips, the sheet,
   `saveFolders()`, which always sends every folder: one left out would stop being backed up). The
   check before syncing is shown by `web/src/lib/prechecks.ts`; the backend side is
-  `queue_prechecks()` and `run_precheck()` in `sync.py`.
+  `queue_prechecks()` and `run_precheck()` in `precheck.py`.
 - The phone tabs show what's running: Sync gets a progress ring while files upload, and Overview
   turns into the background work running now with its progress.
 </details>

@@ -13,8 +13,15 @@ from gpmc.models import MediaItem
 from helpers import FakeClient
 from PIL import Image
 
+import albums
+import date_fixes
+import google_library
+import live_photos
 import livephoto
+import reclaim
+import store
 import sync
+import uploader
 
 CID = "B7150A12-FFA6-47A1-B896-EA93402E0B66"
 ACC = "test@example.com"
@@ -180,17 +187,17 @@ def test_broken_heic_is_refused():
 
 @pytest.fixture
 def iphone(media):
-    sync.q("DELETE FROM copies")
-    sync.q("DELETE FROM live_ids")
-    sync.q("DELETE FROM live_fix")
-    sync._live_broken.clear()
+    store.q("DELETE FROM copies")
+    store.q("DELETE FROM live_ids")
+    store.q("DELETE FROM live_fix")
+    live_photos._live_broken.clear()
     root = media / "Photos" / "iPhone"
     (root / "13").mkdir(parents=True, exist_ok=True)
     (root / "72").mkdir(exist_ok=True)
     still = root / "13" / "aaa.heic"
     still.write_bytes(still_bytes("HEIF"))
     mov = write_mov(root / "72" / "bbb.mov")
-    old = time.time() - 2 * sync.LIVE_WAIT
+    old = time.time() - 2 * live_photos.LIVE_WAIT
     for p in (still, mov):
         os.utime(p, (old, old))
     return still, mov
@@ -209,30 +216,30 @@ class Recorder(FakeClient):
 
 def test_a_pair_goes_up_as_one_motion_photo(iphone):
     still, mov = iphone
-    todo = sync.scan()
+    todo = uploader.scan()
     names = [os.path.basename(p) for p, *_ in todo]
     assert "aaa.heic" in names and "bbb.mov" not in names  # the video goes inside the photo
     client = Recorder()
-    sync.upload_all(client, [i for i in todo if "iPhone" in i[0]])
+    uploader.upload_all(client, [i for i in todo if "iPhone" in i[0]])
     assert [n for n, _ in client.sent] == ["aaa.MP.HEIC"]
     assert client.sent[0][1][4:12] == b"ftypheic" and b'GCamera:MotionPhoto="1"' in client.sent[0][1]
-    rows = dict(sync.q("SELECT path, media_key FROM files WHERE path LIKE '%iPhone%'"))
+    rows = dict(store.q("SELECT path, media_key FROM files WHERE path LIKE '%iPhone%'"))
     assert rows == {str(still): "key-aaa.MP.HEIC", str(mov): "key-aaa.MP.HEIC"}
-    assert not list((sync.LIVE_DIR / "work").glob("*/*"))  # the joined file is removed
+    assert not list((live_photos.LIVE_DIR / "work").glob("*/*"))  # the joined file is removed
     # Next scan: both halves are backed up, nothing to send or fix.
-    assert not [i for i in sync.scan() if "iPhone" in i[0]]
+    assert not [i for i in uploader.scan() if "iPhone" in i[0]]
     # Waits for Google to confirm the motion photo, like the fix does.
-    assert sync.q("SELECT state FROM live_fix") == [("uploaded",)]
+    assert store.q("SELECT state FROM live_fix") == [("uploaded",)]
 
 
 def test_a_new_still_waits_for_its_video(iphone):
     still, mov = iphone
     mov.unlink()
     os.utime(still)  # just arrived
-    assert not [i for i in sync.scan() if "iPhone" in i[0]]
-    old = time.time() - 2 * sync.LIVE_WAIT
+    assert not [i for i in uploader.scan() if "iPhone" in i[0]]
+    old = time.time() - 2 * live_photos.LIVE_WAIT
     os.utime(still, (old, old))  # the video never came: the photo goes alone
-    assert [os.path.basename(i[0]) for i in sync.scan() if "iPhone" in i[0]] == ["aaa.heic"]
+    assert [os.path.basename(i[0]) for i in uploader.scan() if "iPhone" in i[0]] == ["aaa.heic"]
 
 
 def test_a_pair_that_cannot_be_joined_goes_up_as_two_files(iphone, monkeypatch):
@@ -241,9 +248,9 @@ def test_a_pair_that_cannot_be_joined_goes_up_as_two_files(iphone, monkeypatch):
 
     monkeypatch.setattr(livephoto, "build", broken)
     client = Recorder()
-    sync.upload_all(client, [i for i in sync.scan() if "iPhone" in i[0]])
+    uploader.upload_all(client, [i for i in uploader.scan() if "iPhone" in i[0]])
     assert [n for n, _ in client.sent] == ["aaa.heic"]
-    todo = [i for i in sync.scan() if "iPhone" in i[0]]
+    todo = [i for i in uploader.scan() if "iPhone" in i[0]]
     assert [os.path.basename(i[0]) for i in todo] == ["bbb.mov"]
 
 
@@ -251,7 +258,7 @@ def test_a_pair_that_cannot_be_joined_goes_up_as_two_files(iphone, monkeypatch):
 
 
 def b64(data):
-    return sync._b64_hash(hashlib.sha1(data).digest())
+    return albums._b64_hash(hashlib.sha1(data).digest())
 
 
 def gitem(key, dedup, motion=False, **kw):
@@ -295,7 +302,7 @@ class FixClient:
         self.sent = []
 
     def _upload_file(self, path, digest, bar, force_upload, use_quota, saver, progress_callback=None):
-        self.sent.append((path.name, sync._b64_hash(digest), use_quota))
+        self.sent.append((path.name, albums._b64_hash(digest), use_quota))
         return {str(path): "NEW"}
 
 
@@ -324,107 +331,107 @@ class FakeDownload:
 def separate(iphone, tmp_path, monkeypatch):
     """The pair is in Google as two items: the still (a favourite) and the video."""
     still, mov = iphone
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     SERVED.clear()
     monkeypatch.setattr("requests.get", lambda url, **kw: FakeDownload(SERVED.get(url.rsplit("/", 1)[-1], b"")))
     now = time.time()
     for path, key in ((still, "OLDSTILL"), (mov, "OLDMOV")):
         st = path.stat()
-        sync.q("INSERT INTO files (path, size, mtime, status, media_key, account, updated) VALUES (?,?,?,?,?,?,?)",
+        store.q("INSERT INTO files (path, size, mtime, status, media_key, account, updated) VALUES (?,?,?,?,?,?,?)",
                (str(path), st.st_size, st.st_mtime, "exists", key, ACC, now))  # fmt: skip
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as s:
         s.update([gitem("OLDSTILL", b64(still.read_bytes()), is_favorite=True, caption="Goa"),
                   gitem("OLDMOV", b64(mov.read_bytes()), type=2)])  # fmt: skip
-    sync.meta_set(f"library_refreshed:{ACC}", str(now))
-    sync._live_refresh_at.clear()
-    sync._refresh_requests.clear()
+    store.meta_set(f"library_refreshed:{ACC}", str(now))
+    live_photos._live_refresh_at.clear()
+    albums._refresh_requests.clear()
     return still, mov, db
 
 
 def test_pairs_sent_before_become_motion_photos(separate):
     still, mov, db = separate
-    assert not [i for i in sync.scan() if "iPhone" in i[0]]  # both already backed up
-    assert sync.q("SELECT state FROM live_fix") == [("queued",)]
+    assert not [i for i in uploader.scan() if "iPhone" in i[0]]  # both already backed up
+    assert store.q("SELECT state FROM live_fix") == [("queued",)]
     client = FixClient()
-    assert sync.live_fix_step(ACC, lambda a: client)
+    assert live_photos.live_fix_step(ACC, lambda a: client)
     ((name, dedup, use_quota),) = client.sent
     assert name == "aaa.MP.HEIC" and use_quota is False
-    assert sync.q("SELECT state, new_key, old_still, old_mov FROM live_fix")[0] == (
+    assert store.q("SELECT state, new_key, old_still, old_mov FROM live_fix")[0] == (
         "uploaded",
         "NEW",
         b64(still.read_bytes()),
         b64(mov.read_bytes()),
     )
     # Nothing is deleted until Google's library shows the new item as a motion photo.
-    sync.live_fix_step(ACC, lambda a: client)
-    assert client.api.calls == [] and ACC in sync._refresh_requests
+    live_photos.live_fix_step(ACC, lambda a: client)
+    assert client.api.calls == [] and ACC in albums._refresh_requests
     with Storage(db) as s:
         s.update([gitem("NEW", dedup, motion=False)])
-    sync.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
-    sync._live_refresh_at.clear()
-    sync.live_fix_step(ACC, lambda a: client)
+    store.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
+    live_photos._live_refresh_at.clear()
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.api.calls == []
     with Storage(db) as s:
         s.update([gitem("NEW", dedup, motion=True)])
-    assert sync.live_fix_step(ACC, lambda a: client)
+    assert live_photos.live_fix_step(ACC, lambda a: client)
     assert ("trash", [b64(still.read_bytes()), b64(mov.read_bytes())]) in client.api.calls
     assert ("favorite", dedup, True) in client.api.calls and ("caption", dedup, "Goa") in client.api.calls
-    assert sync.q("SELECT state FROM live_fix") == [("done",)]
-    rows = dict(sync.q("SELECT path, media_key FROM files WHERE path LIKE '%iPhone%'"))
+    assert store.q("SELECT state FROM live_fix") == [("done",)]
+    rows = dict(store.q("SELECT path, media_key FROM files WHERE path LIKE '%iPhone%'"))
     assert rows == {str(still): "NEW", str(mov): "NEW"}
-    assert sync.live_summary()[ACC]["done"] == 1
+    assert live_photos.live_summary()[ACC]["done"] == 1
 
 
 def test_google_never_making_it_motion_deletes_nothing(separate, monkeypatch):
     _still, _mov, _db = separate
-    sync.scan()
+    uploader.scan()
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
-    sync.q("UPDATE live_fix SET uploaded=?", (time.time() - sync.LIVE_GIVE_UP - 10,))
-    sync.meta_set(f"library_refreshed:{ACC}", str(time.time()))
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
+    store.q("UPDATE live_fix SET uploaded=?", (time.time() - live_photos.LIVE_GIVE_UP - 10,))
+    store.meta_set(f"library_refreshed:{ACC}", str(time.time()))
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.api.calls == []
-    assert sync.q("SELECT state FROM live_fix") == [("failed",)]
+    assert store.q("SELECT state FROM live_fix") == [("failed",)]
     # A failed pair is left as two files from then on, and can be tried again.
-    assert not [i for i in sync.scan() if "iPhone" in i[0]]
-    assert sync.live_retry()["queued"] == 1
+    assert not [i for i in uploader.scan() if "iPhone" in i[0]]
+    assert live_photos.live_retry()["queued"] == 1
 
 
 def test_already_a_motion_photo_only_the_extra_video_goes(separate):
     still, mov, db = separate
     with Storage(db) as s:
         s.update([gitem("OLDSTILL", b64(still.read_bytes()), motion=True)])
-    sync.scan()
+    uploader.scan()
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.sent == []
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.api.calls == [("trash", [b64(mov.read_bytes())])]
-    assert dict(sync.q("SELECT path, media_key FROM files WHERE path LIKE '%iPhone%'"))[str(mov)] == "OLDSTILL"
+    assert dict(store.q("SELECT path, media_key FROM files WHERE path LIKE '%iPhone%'"))[str(mov)] == "OLDSTILL"
 
 
 def test_a_photo_in_googles_trash_is_left_alone(separate):
     still, _mov, db = separate
     with Storage(db) as s:
         s.update([gitem("OLDSTILL", b64(still.read_bytes()), trash_timestamp=5)])
-    sync.scan()
+    uploader.scan()
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.sent == [] and client.api.calls == []
-    assert sync.q("SELECT state FROM live_fix") == [("skipped",)]
+    assert store.q("SELECT state FROM live_fix") == [("skipped",)]
 
 
 # ---- Motion photos already in Google are never re-uploaded without their motion
 
 
 def test_free_storage_and_copies_skip_motion_photos(tmp_path, monkeypatch, media):
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
     for acc in (ACC, "other@example.com"):
-        db = sync._library_db(acc)
+        db = google_library._library_db(acc)
         db.parent.mkdir(parents=True)
-    with Storage(sync._library_db(ACC)) as s:
+    with Storage(google_library._library_db(ACC)) as s:
         s.update([
             MediaItem(media_key="LIVE", file_name="a.heic", dedup_key="d1", is_canonical=True, type=1, caption=None,
                       collection_id="", size_bytes=10, quota_charged_bytes=10, origin="self", content_version=1,
@@ -433,14 +440,14 @@ def test_free_storage_and_copies_skip_motion_photos(tmp_path, monkeypatch, media
                       collection_id="", size_bytes=10, quota_charged_bytes=10, origin="self", content_version=1,
                       utc_timestamp=1, server_creation_timestamp=0),
         ])  # fmt: skip
-    with Storage(sync._library_db("other@example.com")) as s:
+    with Storage(google_library._library_db("other@example.com")) as s:
         s.update([])
-    sync.q("DELETE FROM reclaim")
-    sync.q("DELETE FROM copyjobs")
-    sync.reclaim_queue_all(ACC)
-    assert [k for (k,) in sync.q("SELECT media_key FROM reclaim")] == ["STILL"]
-    assert [i["key"] for i in sync.copy_candidates(ACC, "other@example.com")["items"]] == ["STILL"]
-    sync.q("DELETE FROM reclaim")
+    store.q("DELETE FROM reclaim")
+    store.q("DELETE FROM copyjobs")
+    reclaim.reclaim_queue_all(ACC)
+    assert [k for (k,) in store.q("SELECT media_key FROM reclaim")] == ["STILL"]
+    assert [i["key"] for i in reclaim.copy_candidates(ACC, "other@example.com")["items"]] == ["STILL"]
+    store.q("DELETE FROM reclaim")
 
 
 def test_old_video_noted_empty_is_found_again(separate):
@@ -449,16 +456,16 @@ def test_old_video_noted_empty_is_found_again(separate):
     still, mov, db = separate
     with Storage(db) as s:
         s.update([gitem("OLDMOV", "", type=2)])  # the library copy had no key for it yet
-    sync.scan()
+    uploader.scan()
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
-    assert not sync.q("SELECT old_mov FROM live_fix")[0][0]
+    live_photos.live_fix_step(ACC, lambda a: client)
+    assert not store.q("SELECT old_mov FROM live_fix")[0][0]
     dedup = client.sent[0][1]
     mov_dedup = b64(mov.read_bytes())
     with Storage(db) as s:  # a fresh read fills the key in, and Google shows the motion photo
         s.update([gitem("NEW", dedup, motion=True), gitem("OLDMOV", mov_dedup, type=2)])
-    sync.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
-    sync.live_fix_step(ACC, lambda a: client)
+    store.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert ("trash", [b64(still.read_bytes()), mov_dedup]) in client.api.calls
     # A pair finished with the video left over (its row already points at the motion photo).
     client.api.calls.clear()
@@ -469,17 +476,17 @@ def test_old_video_noted_empty_is_found_again(separate):
             content_version=1, utc_timestamp=1, server_creation_timestamp=0,
         )  # fmt: skip
         s.update([old])
-    sync.q("UPDATE live_fix SET state='uploaded', old_mov=''")
-    sync.live_fix_step(ACC, lambda a: client)
+    store.q("UPDATE live_fix SET state='uploaded', old_mov=''")
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.api.calls[0] == ("trash", [b64(still.read_bytes()), mov_dedup])
-    assert sync.q("SELECT state FROM live_fix") == [("done",)]
+    assert store.q("SELECT state FROM live_fix") == [("done",)]
 
 
 def confirm(db, dedup, *more):
     with Storage(db) as s:
         s.update([gitem("NEW", dedup, motion=True), *more])
-    sync.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
-    sync._live_refresh_at.clear()
+    store.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
+    live_photos._live_refresh_at.clear()
 
 
 def test_the_jpeg_copy_older_versions_made_is_replaced(separate):
@@ -492,22 +499,22 @@ def test_the_jpeg_copy_older_versions_made_is_replaced(separate):
                             origin="self", content_version=1, utc_timestamp=1_700_000_000_000,
                             server_creation_timestamp=0, is_micro_video=True)])  # fmt: skip
     st = still.stat()
-    sync.q("UPDATE files SET media_key='OLDJPG' WHERE path IN (?, ?)", (str(still), str(mov)))
-    sync.q("""INSERT INTO live_fix (still, account, mov, state, new_key, new_dedup, updated)
+    store.q("UPDATE files SET media_key='OLDJPG' WHERE path IN (?, ?)", (str(still), str(mov)))
+    store.q("""INSERT INTO live_fix (still, account, mov, state, new_key, new_dedup, updated)
               VALUES (?,?,?,'done','OLDJPG',?,?)""", (str(still), ACC, str(mov), "J" * 27, st.st_mtime))  # fmt: skip
-    sync.meta_set("live_originals", "")
+    store.meta_set("live_originals", "")
     with sync.contextlib.suppress(Exception):
-        sync.q("""UPDATE live_fix SET state='queued', error='', prev_motion=COALESCE(prev_motion, new_dedup)
+        store.q("""UPDATE live_fix SET state='queued', error='', prev_motion=COALESCE(prev_motion, new_dedup)
                   WHERE COALESCE(fmt, 1)=1 AND state IN ('done', 'uploaded', 'held', 'failed')""")
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     ((name, dedup, _q),) = client.sent  # not taken for "already a motion photo": it is GP Sync's own copy
     assert name == "aaa.MP.HEIC"
     confirm(db, dedup)
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     trashed = [d for c in client.api.calls if c[0] == "trash" for d in c[1]]
     assert "J" * 27 in trashed
-    assert sync.q("SELECT state, fmt FROM live_fix") == [("done", 2)]
+    assert store.q("SELECT state, fmt FROM live_fix") == [("done", 2)]
 
 
 def test_copies_of_the_same_shot_go_only_when_their_content_id_matches(separate):
@@ -523,15 +530,15 @@ def test_copies_of_the_same_shot_go_only_when_their_content_id_matches(separate)
             gitem("BIGGER", b64(b"bigger"), width=4000, height=3000),
         ])  # fmt: skip
     SERVED.update({"SMALL": small, "OTHER": other, "BIGGER": still_bytes(cid=CID)})
-    sync.scan()
+    uploader.scan()
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     confirm(db, client.sent[0][1])
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     trashed = [d for c in client.api.calls if c[0] == "trash" for d in c[1]]
     assert b64(small) in trashed
     assert b64(other) not in trashed and b64(b"bigger") not in trashed
-    assert sync.q("SELECT kept FROM live_fix")[0][0] == "BIGGER.heic"
+    assert store.q("SELECT kept FROM live_fix")[0][0] == "BIGGER.heic"
 
 
 def test_a_live_photo_the_phone_uploaded_is_kept_and_nothing_is_uploaded(separate):
@@ -542,12 +549,12 @@ def test_a_live_photo_the_phone_uploaded_is_kept_and_nothing_is_uploaded(separat
     with Storage(db) as s:
         s.update([gitem("PHONE", b64(phone), motion=True)])
     SERVED["PHONE"] = phone
-    sync.scan()
+    uploader.scan()
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.sent == []
-    assert sync.q("SELECT new_key FROM live_fix")[0][0] == "PHONE"
-    sync.live_fix_step(ACC, lambda a: client)
+    assert store.q("SELECT new_key FROM live_fix")[0][0] == "PHONE"
+    live_photos.live_fix_step(ACC, lambda a: client)
     trashed = [d for c in client.api.calls if c[0] == "trash" for d in c[1]]
     assert b64(still.read_bytes()) in trashed and b64(mov.read_bytes()) in trashed and b64(phone) not in trashed
 
@@ -560,47 +567,47 @@ def test_a_png_named_heic_is_left_as_it_is(separate):
     Image.new("RGB", (8, 8)).save(buf, "PNG")
     with pytest.raises(livephoto.Unsupported):
         livephoto.still_format(buf.getvalue())
-    sync.scan()
-    sync.q("UPDATE live_fix SET state='queued'")
+    uploader.scan()
+    store.q("UPDATE live_fix SET state='queued'")
     st = still.stat()
     still.write_bytes(buf.getvalue() + makernote(CID))  # keeps its content ID, but is a PNG
     os.utime(still, (st.st_atime, st.st_mtime))
     client = FixClient()
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.sent == [] and client.api.calls == []
-    state, error = sync.q("SELECT state, error FROM live_fix")[0]
+    state, error = store.q("SELECT state, error FROM live_fix")[0]
     assert state == "skipped" and "PNG" in error
 
 
 def test_a_new_upload_google_never_plays_sends_its_video_alone(iphone, tmp_path, monkeypatch):
     _still, _mov = iphone
-    monkeypatch.setattr(sync, "GPMC_HOME", tmp_path / "gpmc")
-    sync.upload_all(Recorder(), [i for i in sync.scan() if "iPhone" in i[0]])
-    db = sync._library_db(ACC)
+    monkeypatch.setattr(google_library, "GPMC_HOME", tmp_path / "gpmc")
+    uploader.upload_all(Recorder(), [i for i in uploader.scan() if "iPhone" in i[0]])
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True)
     with Storage(db) as s:
         s.update([gitem("key-aaa.MP.HEIC", "N" * 27)])
-    sync.q("UPDATE live_fix SET new_dedup=?, uploaded=?", ("N" * 27, time.time() - sync.LIVE_GIVE_UP - 10))
-    sync.meta_set(f"library_refreshed:{ACC}", str(time.time()))
-    sync.live_fix_step(ACC, lambda a: FixClient())
-    assert sync.q("SELECT state FROM live_fix") == [("failed",)]
-    todo = [os.path.basename(i[0]) for i in sync.scan() if "iPhone" in i[0]]
+    store.q("UPDATE live_fix SET new_dedup=?, uploaded=?", ("N" * 27, time.time() - live_photos.LIVE_GIVE_UP - 10))
+    store.meta_set(f"library_refreshed:{ACC}", str(time.time()))
+    live_photos.live_fix_step(ACC, lambda a: FixClient())
+    assert store.q("SELECT state FROM live_fix") == [("failed",)]
+    todo = [os.path.basename(i[0]) for i in uploader.scan() if "iPhone" in i[0]]
     assert todo == ["bbb.mov"]  # the video goes up on its own now
 
 
 def test_fix_dates_never_uploads_half_a_live_photo(iphone):
     still, mov = iphone
-    todo = sync.scan()
-    sync.upload_all(Recorder(), [i for i in todo if "iPhone" in i[0]])
+    todo = uploader.scan()
+    uploader.upload_all(Recorder(), [i for i in todo if "iPhone" in i[0]])
     for p in (still, mov):
-        sync.sq(
+        store.sq(
             "INSERT OR REPLACE INTO media_dates (path, size, mtime, sha1, fix, error) VALUES (?,?,?,?,'waiting','')",
             (str(p), p.stat().st_size, p.stat().st_mtime, hashlib.sha1(p.read_bytes()).hexdigest()),
         )
     asked = []
-    assert not sync.datefix_step(lambda a: asked.append(a))
+    assert not date_fixes.datefix_step(lambda a: asked.append(a))
     assert asked == []  # Google is never touched
-    fixes = sync.sq("SELECT fix, error FROM media_dates WHERE path IN (?, ?)", (str(still), str(mov)))
+    fixes = store.sq("SELECT fix, error FROM media_dates WHERE path IN (?, ?)", (str(still), str(mov)))
     assert [f for f, _ in fixes] == ["failed", "failed"] and all("Live Photo" in e for _, e in fixes)
 
 
@@ -630,23 +637,23 @@ def dated_still(path):
 
 def dates_sent(monkeypatch):
     sent = []
-    real = sync.upload_date
+    real = google_library.upload_date
 
     def spy(client, when, mtime=None):
         sent.append(when)
         return real(client, when, mtime)
 
-    monkeypatch.setattr(sync, "upload_date", spy)
+    monkeypatch.setattr(google_library, "upload_date", spy)
     return sent
 
 
 def test_a_live_photo_without_a_date_of_its_own_goes_up_dated_by_its_video(iphone, monkeypatch):
     _still, mov = iphone
     write_mov(mov, taken=TAKEN)
-    old = time.time() - 2 * sync.LIVE_WAIT
+    old = time.time() - 2 * live_photos.LIVE_WAIT
     os.utime(mov, (old, old))
     sent = dates_sent(monkeypatch)
-    sync.upload_all(Recorder(), [i for i in sync.scan() if "iPhone" in i[0]])
+    uploader.upload_all(Recorder(), [i for i in uploader.scan() if "iPhone" in i[0]])
     assert sent == [TAKEN_TS]  # not the day the file was saved here
 
 
@@ -654,21 +661,21 @@ def test_a_live_photo_with_its_own_date_lets_google_read_it(iphone, monkeypatch)
     still, mov = iphone
     dated_still(still)
     write_mov(mov, taken=TAKEN)
-    old = time.time() - 2 * sync.LIVE_WAIT
+    old = time.time() - 2 * live_photos.LIVE_WAIT
     for p in (still, mov):
         os.utime(p, (old, old))
     sent = dates_sent(monkeypatch)
-    sync.upload_all(Recorder(), [i for i in sync.scan() if "iPhone" in i[0]])
+    uploader.upload_all(Recorder(), [i for i in uploader.scan() if "iPhone" in i[0]])
     assert sent == [None]
 
 
 def test_fixing_a_pair_sends_the_videos_date(separate, monkeypatch):
     _still, mov, _db = separate
     write_mov(mov, taken=TAKEN)
-    sync.q("UPDATE files SET size=?, mtime=? WHERE path=?", (mov.stat().st_size, mov.stat().st_mtime, str(mov)))
-    sync.scan()
+    store.q("UPDATE files SET size=?, mtime=? WHERE path=?", (mov.stat().st_size, mov.stat().st_mtime, str(mov)))
+    uploader.scan()
     sent = dates_sent(monkeypatch)
-    assert sync.live_fix_step(ACC, lambda a: FixClient())
+    assert live_photos.live_fix_step(ACC, lambda a: FixClient())
     assert sent == [TAKEN_TS]
 
 
@@ -678,7 +685,7 @@ class RedateApi(FixApi):
         self.google = google  # dedup keys Google has
 
     def find_remote_media_by_hash(self, digest):
-        return "NEW" if sync._b64_hash(digest) in self.google else None
+        return "NEW" if albums._b64_hash(digest) in self.google else None
 
     def delete_remote_media_permanently(self, dedups):
         self.calls.append(("delete", list(dedups)))
@@ -689,11 +696,11 @@ def done_motion_photo(still, mov, db, tmp_path, shown_ms, dedup=None):
     """A motion photo GP Sync sent before dates were given: done, Google showing `shown_ms`."""
     built = livephoto.build(str(still), str(mov), tmp_path / "built")
     dedup = dedup or b64(built.read_bytes())
-    sync.q("""INSERT OR REPLACE INTO live_fix (still, account, mov, state, new_key, new_dedup, uploaded, error,
+    store.q("""INSERT OR REPLACE INTO live_fix (still, account, mov, state, new_key, new_dedup, uploaded, error,
               updated, fmt) VALUES (?,?,?,'done','NEW',?,?,'',?,2)""",
            (str(still), ACC, str(mov), dedup, time.time() - 600, time.time()))  # fmt: skip
     for p in (still, mov):
-        sync.q("UPDATE files SET media_key='NEW', status='uploaded' WHERE path=?", (str(p),))
+        store.q("UPDATE files SET media_key='NEW', status='uploaded' WHERE path=?", (str(p),))
     with Storage(db) as s:
         s.update([gitem("NEW", dedup, motion=True, is_favorite=True, caption="Goa")])
         s.conn.execute("UPDATE remote_media SET utc_timestamp=? WHERE dedup_key=?", (shown_ms, dedup))
@@ -705,7 +712,7 @@ def done_motion_photo(still, mov, db, tmp_path, shown_ms, dedup=None):
 def undated_done(separate, tmp_path):
     still, mov, db = separate
     write_mov(mov, taken=TAKEN)
-    sync.q("UPDATE files SET size=?, mtime=? WHERE path=?", (mov.stat().st_size, mov.stat().st_mtime, str(mov)))
+    store.q("UPDATE files SET size=?, mtime=? WHERE path=?", (mov.stat().st_size, mov.stat().st_mtime, str(mov)))
     return still, mov, db
 
 
@@ -715,26 +722,26 @@ def test_a_motion_photo_on_the_wrong_day_goes_up_again_dated_by_its_video(undate
     client = FixClient()
     client.api = RedateApi({dedup})
     sent = dates_sent(monkeypatch)
-    assert sync.live_fix_step(ACC, lambda a: client)  # noticed
-    assert sync.q("SELECT state FROM live_fix") == [("redate",)]
-    assert sync.live_fix_step(ACC, lambda a: client)
+    assert live_photos.live_fix_step(ACC, lambda a: client)  # noticed
+    assert store.q("SELECT state FROM live_fix") == [("redate",)]
+    assert live_photos.live_fix_step(ACC, lambda a: client)
     assert ("delete", [dedup]) in client.api.calls  # Google's copy is the same file, byte for byte
     assert [d for _n, d, _q in client.sent] == [dedup] and sent == [TAKEN_TS]
-    assert sync.q("SELECT state, favorite, caption, dated FROM live_fix") == [("uploaded", 1, "Goa", 1)]
+    assert store.q("SELECT state, favorite, caption, dated FROM live_fix") == [("uploaded", 1, "Goa", 1)]
     # Confirmed as a motion photo as before; then never checked again.
     confirm(db, dedup)
-    assert sync.live_fix_step(ACC, lambda a: client)
-    assert sync.q("SELECT state FROM live_fix") == [("done",)]
-    assert not sync.live_fix_step(ACC, lambda a: client)
+    assert live_photos.live_fix_step(ACC, lambda a: client)
+    assert store.q("SELECT state FROM live_fix") == [("done",)]
+    assert not live_photos.live_fix_step(ACC, lambda a: client)
 
 
 def test_a_motion_photo_on_the_right_day_is_left_alone(undated_done, tmp_path):
     still, mov, db = undated_done
     done_motion_photo(still, mov, db, tmp_path, shown_ms=(TAKEN_TS + 30) * 1000)
     client = FixClient()
-    assert not sync.live_fix_step(ACC, lambda a: client)
+    assert not live_photos.live_fix_step(ACC, lambda a: client)
     assert client.sent == [] and client.api.calls == []
-    assert sync.q("SELECT state, dated FROM live_fix") == [("done", 1)]
+    assert store.q("SELECT state, dated FROM live_fix") == [("done", 1)]
 
 
 def test_a_date_is_never_fixed_when_googles_file_differs(undated_done, tmp_path):
@@ -743,18 +750,18 @@ def test_a_date_is_never_fixed_when_googles_file_differs(undated_done, tmp_path)
     done_motion_photo(still, mov, db, tmp_path, shown_ms=1_778_000_000_000, dedup=other)
     client = FixClient()
     client.api = RedateApi({other})
-    sync.live_fix_step(ACC, lambda a: client)
-    sync.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
+    live_photos.live_fix_step(ACC, lambda a: client)
     assert client.sent == [] and not [c for c in client.api.calls if c[0] in ("trash", "delete")]
-    assert sync.q("SELECT state, dated FROM live_fix") == [("done", 1)]
+    assert store.q("SELECT state, dated FROM live_fix") == [("done", 1)]
 
 
 def test_dates_report_reads_a_live_photo_from_its_video_and_motion_photo(undated_done, tmp_path):
     still, mov, db = undated_done
     done_motion_photo(still, mov, db, tmp_path, shown_ms=TAKEN_TS * 1000)
     st = still.stat()
-    assert sync.date_facts(str(still), st.st_size, st.st_mtime) == 0  # no date of its own
-    sync.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
-    item = next(i for i in sync.dates_report(ACC)["items"] if i["name"].endswith("aaa.heic"))
+    assert live_photos.date_facts(str(still), st.st_size, st.st_mtime) == 0  # no date of its own
+    store.meta_set(f"library_refreshed:{ACC}", str(time.time() + 60))
+    item = next(i for i in date_fixes.dates_report(ACC)["items"] if i["name"].endswith("aaa.heic"))
     assert (item["source"], item["best"]) == ("video", TAKEN_TS)
     assert item["google"] == TAKEN_TS and not item["wrong"]  # the motion photo's date, which is right

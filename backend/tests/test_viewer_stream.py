@@ -10,14 +10,19 @@ import urllib.request
 import pytest
 from helpers import post
 
-import sync
+import config
+import media_files
+import phone_uploads
+import stats
+import store
+import uploader
 
 
 @pytest.fixture
 def uploads(media, monkeypatch):
-    monkeypatch.setattr(sync, "_owned", lambda p: None)
-    sync.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    return sync.UPLOAD_DIR
+    monkeypatch.setattr(phone_uploads, "_owned", lambda p: None)
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    return config.UPLOAD_DIR
 
 
 def get(server, path, headers=None):
@@ -38,7 +43,7 @@ def test_preview_of_a_photo(server, media):
     import io
 
     with Image.open(io.BytesIO(body)) as im:
-        assert max(im.size) == sync.PREVIEW_SIZE
+        assert max(im.size) == media_files.PREVIEW_SIZE
 
 
 def test_original_file_with_ranges(server, media):
@@ -63,8 +68,8 @@ def test_original_file_with_ranges(server, media):
 def test_file_details_and_single_retry(server, media):
     from helpers import FakeClient
 
-    todo = sync.scan()
-    sync.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("broken")}), todo)
+    todo = uploader.scan()
+    uploader.upload_all(FakeClient({"a.jpg": "uploading", "b.HEIC": "skipped", "c.mp4": KeyError("broken")}), todo)
     _, _, body = get(server, "/api/file?path=Videos/c.mp4")
     f = json.loads(body)
     assert f["status"] == "failed" and "broken" in f["error"] and f["attempts"] == 1
@@ -74,7 +79,7 @@ def test_file_details_and_single_retry(server, media):
 
     _, body = post(server + "/api/retry", json.dumps({"path": "Videos/c.mp4"}).encode())
     assert json.loads(body)["ok"] is True
-    assert sync.q("SELECT attempts FROM files WHERE path=?", (str(sync.MEDIA / "Videos/c.mp4"),))[0][0] == 0
+    assert store.q("SELECT attempts FROM files WHERE path=?", (str(config.MEDIA / "Videos/c.mp4"),))[0][0] == 0
     _, body = post(server + "/api/retry", json.dumps({"path": "Photos/trip/a.jpg"}).encode())
     assert json.loads(body)["ok"] is False  # not failed: nothing to do
 
@@ -101,8 +106,8 @@ def test_upload_in_pieces_and_resume(server, uploads):
     assert code == 409 and r["offset"] == 4000
     code, r = piece(server, uid, "VID_1.mp4", 4000, len(data), data[4000:], folder="Goa Trip")
     assert code == 200 and r["saved"] == "Photos/Uploads/Goa Trip/VID_1.mp4"
-    assert (sync.MEDIA / r["saved"]).read_bytes() == data
-    assert not list((uploads / sync.CHUNKS).glob("*.part"))
+    assert (config.MEDIA / r["saved"]).read_bytes() == data
+    assert not list((uploads / stats.CHUNKS).glob("*.part"))
     _, _, body = get(server, "/api/upload")
     assert "Goa Trip" in json.loads(body)["folders"]
 
@@ -116,14 +121,14 @@ def test_piece_checks(server, uploads):
 
 
 def test_stale_pieces_are_cleaned(uploads):
-    d = uploads / sync.CHUNKS
+    d = uploads / stats.CHUNKS
     d.mkdir(exist_ok=True)
     old = d / "old-upload-1.part"
     old.write_bytes(b"x")
     import os
 
     os.utime(old, (0, 0))
-    sync.clean_chunks()
+    stats.clean_chunks()
     assert not old.exists()
 
 

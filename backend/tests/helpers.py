@@ -4,6 +4,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import metrics
+import store
 import sync
 
 FAKE_AUTH = "androidId=abc&app=com.google.android.apps.photos&Email=test%40example.com&lang=en_US&Token=x"
@@ -38,33 +40,33 @@ def time_at(text):
 
 
 def test_statistics_use_turso():
-    assert sync.STATS_ENGINE.startswith("Turso"), sync.STATS_ENGINE
+    assert store.STATS_ENGINE.startswith("Turso"), store.STATS_ENGINE
 
 
 def test_add_stats_never_raises(clean_stats, monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("database is broken")
 
-    monkeypatch.setattr(sync, "sq", broken)
-    sync.add_stats(photos=1)  # must not raise
+    monkeypatch.setattr(store, "sq", broken)
+    metrics.add_stats(photos=1)  # must not raise
 
 
 def test_migrates_stats_from_state_db(clean_stats):
-    with sync.db_lock:
-        sync.CONN.execute(sync.HOURLY_SCHEMA)
-        sync.CONN.execute("INSERT INTO hourly (hour, photos, net_sent) VALUES (500000, 7, 99)")
-        sync.CONN.commit()
-    sync.migrate_stats()
-    assert sync.sq("SELECT photos, net_sent FROM hourly WHERE hour=500000") == [(7, 99)]
-    assert not sync.q("SELECT 1 FROM sqlite_master WHERE name='hourly'")
-    sync.migrate_stats()  # nothing left to move: no error
+    with store.db_lock:
+        store.CONN.execute(store.HOURLY_SCHEMA)
+        store.CONN.execute("INSERT INTO hourly (hour, photos, net_sent) VALUES (500000, 7, 99)")
+        store.CONN.commit()
+    metrics.migrate_stats()
+    assert store.sq("SELECT photos, net_sent FROM hourly WHERE hour=500000") == [(7, 99)]
+    assert not store.q("SELECT 1 FROM sqlite_master WHERE name='hourly'")
+    metrics.migrate_stats()  # nothing left to move: no error
 
 
 def test_falls_back_to_sqlite_without_turso(monkeypatch):
     import sys
 
     monkeypatch.setitem(sys.modules, "turso", None)  # makes "import turso" fail
-    conn, engine = sync.open_stats()
+    conn, engine = store.open_stats()
     assert engine.startswith("SQLite")
     assert conn.execute("SELECT COUNT(*) FROM hourly").fetchone()[0] >= 0
     conn.close()

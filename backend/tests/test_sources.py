@@ -14,8 +14,15 @@ from helpers import post
 from test_dates import ACC, DAY, GpmcLike, jpeg, library_item, put, upload
 from test_dates import dates as dates  # the fixture
 
+import albums
+import config
+import date_fixes
+import google_library
 import provenance
+import settings
+import store
 import sync
+import uploader
 
 SNAP = b"Snapchat/14.13.0.53 (iPhone17,3; iOS 26.5; gzip)"
 
@@ -195,17 +202,17 @@ def test_version_steps_cross_majors():
 
 @pytest.fixture
 def src(dates):
-    sync.sq("DELETE FROM provenance")
-    sync.sources_state.update(error="", needs_library=False)
+    store.sq("DELETE FROM provenance")
+    date_fixes.sources_state.update(error="", needs_library=False)
     return dates
 
 
 def _uploaded(name, data, mtime=1_790_000_000, client=None):
     p = put(name, data, mtime)
-    sync.scan()
+    uploader.scan()
     client = client or GpmcLike()
     upload(client, p)
-    sync.state["phase"] = "idle"  # the upload is over; labels are made while idle
+    store.state["phase"] = "idle"  # the upload is over; labels are made while idle
     return p, client
 
 
@@ -213,63 +220,63 @@ def test_labels_files_while_idle_and_keeps_decisions(src):
     put("Photos/snap.jpg", exif_jpeg(comment=snap_comment()), 1_790_000_000)
     put("Photos/cam.jpg", exif_jpeg(make="Apple", model="iPhone 16", software="26.5", date="2026:05:01 10:00:00"),
         1_790_000_000)  # fmt: skip
-    sync.scan()
-    sync.dates_some()
-    rows = dict(sync.sq("SELECT path, source FROM provenance"))
-    assert rows == {str(sync.MEDIA / "Photos/snap.jpg"): "snapchat", str(sync.MEDIA / "Photos/cam.jpg"): "camera"}
+    uploader.scan()
+    date_fixes.dates_some()
+    rows = dict(store.sq("SELECT path, source FROM provenance"))
+    assert rows == {str(config.MEDIA / "Photos/snap.jpg"): "snapchat", str(config.MEDIA / "Photos/cam.jpg"): "camera"}
     # Only one camera photo on 26.5: the snap is placed on that day (and before it reached the server).
-    est = sync.estimated_date(str(sync.MEDIA / "Photos/snap.jpg"))
-    assert est == pytest.approx(sync.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)
+    est = date_fixes.estimated_date(str(config.MEDIA / "Photos/snap.jpg"))
+    assert est == pytest.approx(date_fixes.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)
 
-    assert sync.sources_decide(["Photos/snap.jpg"], "instagram") == {"updated": 1}
-    assert sync.estimated_date(str(sync.MEDIA / "Photos/snap.jpg")) is None  # no longer Snapchat
+    assert date_fixes.sources_decide(["Photos/snap.jpg"], "instagram") == {"updated": 1}
+    assert date_fixes.estimated_date(str(config.MEDIA / "Photos/snap.jpg")) is None  # no longer Snapchat
     put("Photos/snap.jpg", exif_jpeg((1, 2, 3), comment=snap_comment()), 1_790_000_100)  # changed
-    sync.scan()
-    sync.dates_some()
-    assert sync.sq("SELECT source, decision FROM provenance WHERE path=?", (str(sync.MEDIA / "Photos/snap.jpg"),)) == [
-        ("snapchat", "instagram")
-    ]
+    uploader.scan()
+    date_fixes.dates_some()
+    assert store.sq(
+        "SELECT source, decision FROM provenance WHERE path=?", (str(config.MEDIA / "Photos/snap.jpg"),)
+    ) == [("snapchat", "instagram")]
     with pytest.raises(ValueError):
-        sync.sources_decide(["Photos/snap.jpg"], "myspace")
-    assert sync.sources_decide(["Photos/snap.jpg"], "auto") == {"updated": 1}
-    assert sync.sources_report("snapchat")["items"][0]["decided"] is False
+        date_fixes.sources_decide(["Photos/snap.jpg"], "myspace")
+    assert date_fixes.sources_decide(["Photos/snap.jpg"], "auto") == {"updated": 1}
+    assert date_fixes.sources_report("snapchat")["items"][0]["decided"] is False
 
 
 def test_names_and_estimates_feed_the_upload_date(src):
     wa = put("Photos/IMG-20240504-WA0001.jpg", jpeg(), 1_790_000_000)
     sha = hashlib.sha1(wa.read_bytes()).hexdigest()
-    when, where = sync.best_date(str(wa), wa.stat().st_size, wa.stat().st_mtime, sha)
+    when, where = date_fixes.best_date(str(wa), wa.stat().st_size, wa.stat().st_mtime, sha)
     assert where == "filename" and sync.time.gmtime(when)[:3] == (2024, 5, 4)
 
     put("Photos/cam.jpg", exif_jpeg(make="Apple", model="iPhone 16", software="26.5", date="2026:05:01 10:00:00"),
         1_790_000_000)  # fmt: skip
-    sync.scan()
-    sync.dates_some()
+    uploader.scan()
+    date_fixes.dates_some()
     client = GpmcLike()
     snap = put("Photos/snap.jpg", exif_jpeg(comment=snap_comment()), 1_790_000_000)
-    sync.scan()
+    uploader.scan()
     upload(client, snap)  # labelled and estimated right before the upload
-    assert client.api.sent == [pytest.approx(sync.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)]
-    sync.update_settings({"sources": {"estimate_dates": False}})
-    assert sync.best_date(str(snap), snap.stat().st_size, snap.stat().st_mtime, None)[1] != "estimated"
+    assert client.api.sent == [pytest.approx(date_fixes.provenance._exif_date("2026:05:01 10:00:00"), abs=DAY)]
+    settings.update_settings({"sources": {"estimate_dates": False}})
+    assert date_fixes.best_date(str(snap), snap.stat().st_size, snap.stat().st_mtime, None)[1] != "estimated"
 
 
 def test_nothing_in_google_until_asked_then_album_caption_archive(src):
     snap, client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
-    sync.dates_some()
-    step = lambda: sync.sources_step(lambda a: client)  # noqa: E731
+    date_fixes.dates_some()
+    step = lambda: date_fixes.sources_step(lambda a: client)  # noqa: E731
     assert not step()  # not asked yet
     assert client.api.albums == {} and client.api.calls == []
 
-    sync.update_settings({"sources": {"asked": True}})
+    settings.update_settings({"sources": {"asked": True}})
     assert step()
     assert list(client.api.albums.values()) == [("Snapchat", ["KEY1"])]
-    assert sync.sources_state["needs_library"]  # captions wait for the library list
+    assert date_fixes.sources_state["needs_library"]  # captions wait for the library list
     assert not [c for c in client.api.calls if c[0] == "caption"]
 
     sha = hashlib.sha1(snap.read_bytes()).hexdigest()
-    dedup = sync._b64_hash(bytes.fromhex(sha))
-    db = sync._library_db(ACC)
+    dedup = albums._b64_hash(bytes.fromhex(sha))
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha, 1_790_000_000)])
@@ -277,71 +284,71 @@ def test_nothing_in_google_until_asked_then_album_caption_archive(src):
     assert client.api.calls == [("caption", dedup, "Saved from Snapchat")]
     assert not step()  # all done: nothing again
 
-    sync.update_settings({"sources": {"snapchat": {"archive": True}}})
+    settings.update_settings({"sources": {"snapchat": {"archive": True}}})
     assert step()
     assert client.api.calls[-1] == ("archived", [dedup], True)
-    sync.update_settings({"sources": {"snapchat": {"archive": False, "caption": False}}})
+    settings.update_settings({"sources": {"snapchat": {"archive": False, "caption": False}}})
     with Storage(db) as st:  # Google now shows our caption
         st.update([library_item(sha, 1_790_000_000, caption="Saved from Snapchat")])
     assert step()
     assert ("archived", [dedup], False) in client.api.calls
     assert client.api.calls[-1] == ("caption", dedup, "")  # ours, so it is taken away
-    report = sync.sources_report("snapchat")["items"][0]
+    report = date_fixes.sources_report("snapchat")["items"][0]
     assert report["album"] == "Snapchat" and not report["archived"] and not report["captioned"]
 
 
 def test_own_caption_is_never_replaced(src):
     snap, client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
-    sync.dates_some()
+    date_fixes.dates_some()
     sha = hashlib.sha1(snap.read_bytes()).hexdigest()
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     with Storage(db) as st:
         st.update([library_item(sha, 1_790_000_000, caption="Manali trip")])
-    sync.update_settings({"sources": {"asked": True}})
-    sync.sources_step(lambda a: client)
+    settings.update_settings({"sources": {"asked": True}})
+    date_fixes.sources_step(lambda a: client)
     assert not [c for c in client.api.calls if c[0] == "caption"]
-    assert sync.sq("SELECT captioned FROM provenance") == [("-",)]
+    assert store.sq("SELECT captioned FROM provenance") == [("-",)]
 
 
 def test_app_album_replaces_the_date_unknown_album(src):
     _, client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
-    sync.dates_some()
-    sync.update_settings({"undated": {"asked": True}})
-    assert sync.own_album_paths() == set()  # sources not chosen yet: Date unknown still gets it
-    sync.update_settings({"sources": {"asked": True}})
-    assert sync.own_album_paths() == {str(sync.MEDIA / "Photos/snap.jpg")}
-    assert not sync.undated_album_step(lambda a: client)
+    date_fixes.dates_some()
+    settings.update_settings({"undated": {"asked": True}})
+    assert date_fixes.own_album_paths() == set()  # sources not chosen yet: Date unknown still gets it
+    settings.update_settings({"sources": {"asked": True}})
+    assert date_fixes.own_album_paths() == {str(config.MEDIA / "Photos/snap.jpg")}
+    assert not date_fixes.undated_album_step(lambda a: client)
 
 
 def test_accepting_estimates_queues_fix_dates(src):
     put("Photos/cam.jpg", exif_jpeg(make="Apple", model="iPhone 16", software="26.5", date="2026:05:01 10:00:00"),
         1_790_000_000)  # fmt: skip
-    sync.update_settings({"sources": {"estimate_dates": False}})  # uploaded with the file time
+    settings.update_settings({"sources": {"estimate_dates": False}})  # uploaded with the file time
     snap, _client = _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
-    sync.dates_some()
-    assert sync.sources_accept_dates(["Photos/snap.jpg", "Photos/cam.jpg", "../etc/passwd"]) == {
+    date_fixes.dates_some()
+    assert date_fixes.sources_accept_dates(["Photos/snap.jpg", "Photos/cam.jpg", "../etc/passwd"]) == {
         "accepted": 1,
         "queued": 1,
     }
-    manual = sync.sq("SELECT manual FROM media_dates WHERE path=?", (str(snap),))[0][0]
-    assert manual == sync.estimated_date(str(snap))
+    manual = store.sq("SELECT manual FROM media_dates WHERE path=?", (str(snap),))[0][0]
+    assert manual == date_fixes.estimated_date(str(snap))
 
 
 def test_settings_are_checked(src):
-    s = sync.update_settings({"sources": {"snapchat": {"album_name": "  My   snaps ", "archive": 1}}})["sources"]
+    s = settings.update_settings({"sources": {"snapchat": {"album_name": "  My   snaps ", "archive": 1}}})["sources"]
     assert s["snapchat"] == {"album": True, "album_name": "My snaps", "caption": True, "archive": True}
-    s = sync.update_settings({"sources": {"snapchat": {"album_name": ""}}})["sources"]
+    s = settings.update_settings({"sources": {"snapchat": {"album_name": ""}}})["sources"]
     assert s["snapchat"]["album_name"] == "Snapchat"
     with pytest.raises(ValueError):
-        sync.update_settings({"sources": {"snapchat": "on"}})
+        settings.update_settings({"sources": {"snapchat": "on"}})
     with pytest.raises(ValueError):
-        sync.update_settings({"sources": []})
+        settings.update_settings({"sources": []})
 
 
 def test_sources_api(src, server):
     _uploaded("Photos/snap.jpg", exif_jpeg(comment=snap_comment()))
-    sync.dates_some()
+    date_fixes.dates_some()
     with urllib.request.urlopen(f"{server}/api/sources?source=snapchat") as r:
         body = json.loads(r.read())
     assert body["counts"]["snapchat"] == 1 and body["items"][0]["name"] == "Photos/snap.jpg"
@@ -389,30 +396,30 @@ def test_one_missing_item_doesnt_block_the_album(src):
     class Client:
         api = PickyApi({"K0", "K1", "K2", "K4", "NEW3"})
 
-    sync.q("DELETE FROM albums")
-    sync._album_refused.clear()
-    sync.meta_set(f"library_refreshed:{ACC}", "0")  # no library list read yet
+    store.q("DELETE FROM albums")
+    albums._album_refused.clear()
+    store.meta_set(f"library_refreshed:{ACC}", "0")  # no library list read yet
     items = [(f"/media/p{i}.jpg", f"K{i}") for i in range(5)]
-    added, left_out, ok = sync.album_add(Client(), ACC, "Snapchat", items)
+    added, left_out, ok = albums.album_add(Client(), ACC, "Snapchat", items)
     assert ok and sorted(added) == ["/media/p0.jpg", "/media/p1.jpg", "/media/p2.jpg", "/media/p4.jpg"]
     assert left_out == ["/media/p3.jpg"]
     assert sorted(Client.api.albums["ALB"][1]) == ["K0", "K1", "K2", "K4"]
     # Refused items wait instead of failing every round.
-    assert sync.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")]) == ([], [], True)
+    assert albums.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")]) == ([], [], True)
 
     # With the library read, a replaced item is found under its current key.
-    sync._album_refused.clear()
+    albums._album_refused.clear()
     data = b"replaced photo"
     sha = hashlib.sha1(data).hexdigest()
-    sync.q("INSERT OR REPLACE INTO files (path, status, account, sha1, media_key, updated) VALUES (?,?,?,?,?,?)",
+    store.q("INSERT OR REPLACE INTO files (path, status, account, sha1, media_key, updated) VALUES (?,?,?,?,?,?)",
            ("/media/p3.jpg", "uploaded", ACC, sha, "K3", 1))  # fmt: skip
-    db = sync._library_db(ACC)
+    db = google_library._library_db(ACC)
     db.parent.mkdir(parents=True, exist_ok=True)
     item = library_item(sha, 1_790_000_000)
     item.media_key = "NEW3"
     with Storage(db) as st:
         st.update([item])
-    sync.meta_set(f"library_refreshed:{ACC}", "100")
-    added, left_out, ok = sync.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")])
+    store.meta_set(f"library_refreshed:{ACC}", "100")
+    added, left_out, ok = albums.album_add(Client(), ACC, "Snapchat", [("/media/p3.jpg", "K3")])
     assert added == ["/media/p3.jpg"] and "NEW3" in Client.api.albums["ALB"][1]
-    assert sync.q("SELECT media_key FROM files WHERE path='/media/p3.jpg'") == [("NEW3",)]
+    assert store.q("SELECT media_key FROM files WHERE path='/media/p3.jpg'") == [("NEW3",)]

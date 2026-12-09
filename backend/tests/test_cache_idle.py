@@ -9,7 +9,12 @@ import pytest
 from helpers import post
 
 import cache
+import config
+import media_files
+import metrics
+import store
 import sync
+import uploader
 
 
 def get(server, path, method="GET"):
@@ -39,9 +44,9 @@ def test_memory_cache_and_generation():
 
 def test_database_writes_make_cached_answers_stale(media):
     gen = cache.generation()
-    sync.q("SELECT COUNT(*) FROM files")
+    store.q("SELECT COUNT(*) FROM files")
     assert cache.generation() == gen  # reads keep the cache
-    sync.q("UPDATE files SET attempts=0 WHERE 0")
+    store.q("UPDATE files SET attempts=0 WHERE 0")
     assert cache.generation() > gen
 
 
@@ -70,12 +75,12 @@ def test_answers_follow_the_user_at_once_and_background_work_soon(server, media,
     import time as clock
 
     cache.clear()
-    sync.scan()
+    uploader.scan()
     add = "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)"
-    sync.q(add, ("/x/a.jpg", 1, 1, "uploaded", 1))
+    store.q(add, ("/x/a.jpg", 1, 1, "uploaded", 1))
     total = lambda: json.loads(get(server, "/api/files")[2])["total"]  # noqa: E731
     first = total()
-    sync.q(add, ("/x/b.jpg", 1, 1, "uploaded", 2))  # background work
+    store.q(add, ("/x/b.jpg", 1, 1, "uploaded", 2))  # background work
     assert total() == first  # reused for a few seconds
     later = clock.time() + 6
     monkeypatch.setattr(cache.time, "time", lambda: later)
@@ -85,7 +90,7 @@ def test_answers_follow_the_user_at_once_and_background_work_soon(server, media,
             break
         clock.sleep(0.02)
     assert total() == first + 1
-    sync.q(add, ("/x/c.jpg", 1, 1, "uploaded", 3))
+    store.q(add, ("/x/c.jpg", 1, 1, "uploaded", 3))
     post(server + "/api/settings", b"{}")  # the user changed something
     assert total() == first + 2
 
@@ -102,7 +107,7 @@ def test_health_reports_the_cache(server, media):
 def test_status_body_is_shared_and_refreshes_on_change(media):
     a = sync.status_body()
     assert sync.status_body() is a  # same answer within a second
-    sync.notify_change()
+    store.notify_change()
     assert sync.status_body() is not a
 
 
@@ -110,46 +115,46 @@ def test_status_body_is_shared_and_refreshes_on_change(media):
 
 
 def test_scan_while_paused_counts_and_records_time(media):
-    sync.PAUSE_FILE.touch()
+    config.PAUSE_FILE.touch()
     try:
-        sync.state["last_scan"] = 0
-        sync.run_round()
-        assert sync.state["phase"] == "paused"
-        assert sync.state["last_scan"] > 0
-        assert sync.state["library"]["files"] == 3
+        store.state["last_scan"] = 0
+        uploader.run_round()
+        assert store.state["phase"] == "paused"
+        assert store.state["last_scan"] > 0
+        assert store.state["library"]["files"] == 3
     finally:
-        sync.PAUSE_FILE.unlink(missing_ok=True)
+        config.PAUSE_FILE.unlink(missing_ok=True)
 
 
 def test_scan_without_account_is_setup(media):
-    for f in sync.ACCOUNTS_DIR.glob("*.auth"):
+    for f in config.ACCOUNTS_DIR.glob("*.auth"):
         f.unlink()
-    sync.state["last_scan"] = 0
-    sync.run_round()
-    assert sync.state["phase"] == "setup" and sync.state["last_scan"] > 0
+    store.state["last_scan"] = 0
+    uploader.run_round()
+    assert store.state["phase"] == "setup" and store.state["last_scan"] > 0
 
 
 # --- lighter when nobody is watching
 
 
 def test_sampling_slows_down_when_unwatched(monkeypatch):
-    monkeypatch.setitem(sync.viewers, "streams", 0)
-    monkeypatch.setitem(sync.viewers, "last_request", 0.0)
-    monkeypatch.setitem(sync.state, "phase", "idle")
-    assert not sync.watched() and sync.sample_step() == sync.IDLE_STEP
-    sync.saw_viewer()
-    assert sync.watched() and sync.sample_step() == 1
-    monkeypatch.setitem(sync.viewers, "last_request", 0.0)
-    monkeypatch.setitem(sync.state, "phase", "uploading")
-    assert sync.sample_step() == 1
+    monkeypatch.setitem(metrics.viewers, "streams", 0)
+    monkeypatch.setitem(metrics.viewers, "last_request", 0.0)
+    monkeypatch.setitem(store.state, "phase", "idle")
+    assert not metrics.watched() and metrics.sample_step() == metrics.IDLE_STEP
+    metrics.saw_viewer()
+    assert metrics.watched() and metrics.sample_step() == 1
+    monkeypatch.setitem(metrics.viewers, "last_request", 0.0)
+    monkeypatch.setitem(store.state, "phase", "uploading")
+    assert metrics.sample_step() == 1
 
 
 def test_memory_leaves_out_file_cache(monkeypatch, tmp_path):
     (tmp_path / "memory.current").write_text("1000000\n")
     (tmp_path / "memory.max").write_text("max\n")
     (tmp_path / "memory.stat").write_text("anon 500000\ninactive_file 400000\nactive_file 100000\n")
-    monkeypatch.setattr(sync, "CGROUP", tmp_path)
-    used, _ = sync.read_memory()
+    monkeypatch.setattr(metrics, "CGROUP", tmp_path)
+    used, _ = metrics.read_memory()
     assert used == 600000
 
 
@@ -162,21 +167,21 @@ def test_thumbnails_are_made_ahead_of_time(media, monkeypatch):
     Image.new("RGB", (800, 600), (10, 120, 200)).save(media / "Photos" / "pic.jpg")
     path = str(media / "Photos" / "pic.jpg")
     st = (media / "Photos" / "pic.jpg").stat()
-    sync.q(
+    store.q(
         "INSERT INTO files (path,size,mtime,status,updated) VALUES (?,?,?,?,?)",
         (path, st.st_size, st.st_mtime, "uploaded", 1),
     )
-    sync._thumbs_checked.clear()
-    monkeypatch.setitem(sync.state, "phase", "idle")
-    assert sync.thumb_some() == 1
-    assert sync.media.thumb_path(sync.THUMBS, path, st.st_mtime).exists()
-    assert sync.thumb_some() == 0  # nothing left
+    media_files._thumbs_checked.clear()
+    monkeypatch.setitem(store.state, "phase", "idle")
+    assert media_files.thumb_some() == 1
+    assert sync.media.thumb_path(config.THUMBS, path, st.st_mtime).exists()
+    assert media_files.thumb_some() == 0  # nothing left
 
 
 def test_missing_thumbnail_is_remembered(server, media, monkeypatch):
     cache.clear()
     calls = []
-    real = sync.thumbnail
+    real = media_files.thumbnail
     monkeypatch.setattr(sync, "thumbnail", lambda n: calls.append(n) or real(n))
     for _ in range(2):
         with pytest.raises(urllib.error.HTTPError) as e:
@@ -206,9 +211,9 @@ def test_manifest_is_installable(server):
 def test_pause_then_scan_keeps_paused(server, media):
     post(server + "/api/pause")
     try:
-        assert sync.PAUSE_FILE.exists()
+        assert config.PAUSE_FILE.exists()
         post(server + "/api/sync")
-        sync.run_round()
+        uploader.run_round()
         assert json.loads(get(server, "/api/status")[2])["phase"] == "paused"
     finally:
-        sync.PAUSE_FILE.unlink(missing_ok=True)
+        config.PAUSE_FILE.unlink(missing_ok=True)

@@ -7,8 +7,11 @@ import time
 import pytest
 import requests
 
+import google_accounts
 import pace
-import sync
+import settings
+import store
+import uploader
 
 MB = 1024**2
 
@@ -103,14 +106,14 @@ def test_wait_blocks_until_a_turn_and_stops_when_asked():
 
 
 def test_old_settings_move_to_dynamic_once(media):
-    sync.q("DELETE FROM meta WHERE k='pace_dynamic'")
-    sync.update_settings({"upload_workers": 3, "reclaim": {"workers": 4}})
-    sync.migrate_pace()
-    st = sync.get_settings()
+    store.q("DELETE FROM meta WHERE k='pace_dynamic'")
+    settings.update_settings({"upload_workers": 3, "reclaim": {"workers": 4}})
+    google_accounts.migrate_pace()
+    st = settings.get_settings()
     assert st["upload_workers"] == 0 and st["reclaim"]["workers"] == 0
-    sync.update_settings({"upload_workers": 2})  # chosen afterwards: kept
-    sync.migrate_pace()
-    assert sync.get_settings()["upload_workers"] == 2
+    settings.update_settings({"upload_workers": 2})  # chosen afterwards: kept
+    google_accounts.migrate_pace()
+    assert settings.get_settings()["upload_workers"] == 2
 
 
 def test_dynamic_upload_slows_down_instead_of_stopping(media):
@@ -129,16 +132,16 @@ def test_dynamic_upload_slows_down_instead_of_stopping(media):
             return super()._upload_file(file_path, *a, **k)
 
     outcomes = {"a.jpg": "uploading", "b.HEIC": "uploading", "c.mp4": "uploading"}
-    sync.update_settings({"upload_workers": 0})
-    acc = sync.accounts()[0][0]
+    settings.update_settings({"upload_workers": 0})
+    acc = google_accounts.accounts()[0][0]
     pace.get(acc, "upload").limit = 6
-    sync.upload_all(Busy(outcomes), sync.scan())
-    statuses = dict(sync.q("SELECT path, status FROM files"))
+    uploader.upload_all(Busy(outcomes), uploader.scan())
+    statuses = dict(store.q("SELECT path, status FROM files"))
     assert sorted(statuses.values()) == ["uploaded"] * 3 and tried.count("a.jpg") == 2
     assert pace.get(acc, "upload").limit == 3
 
-    sync.q("DELETE FROM files")
+    store.q("DELETE FROM files")
     tried.clear()
-    sync.update_settings({"upload_workers": 1})
-    sync.upload_all(Busy(outcomes), sync.scan())
-    assert tried.count("a.jpg") == 1 and "Google is busy" in sync.state["error"]
+    settings.update_settings({"upload_workers": 1})
+    uploader.upload_all(Busy(outcomes), uploader.scan())
+    assert tried.count("a.jpg") == 1 and "Google is busy" in store.state["error"]
